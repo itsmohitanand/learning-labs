@@ -15,7 +15,17 @@ Explore profitable trading strategies for MCX Electricity Futures (`ELECDMBL`, B
 - **Source:** `https://www.iexindia.com/market-data/day-ahead-market/market-snapshot` (SSR Next.js RSC `reportData.records` payload — no browser automation or anti-bot bypass required).
 - **Scraper:** [scripts/fetch_iex_dam.py](scripts/fetch_iex_dam.py) (stdlib-only, chunked, re-runnable).
 - **Daily (`data/iex/dam_daily.{csv,parquet}`):** `2022-04-01` → `2026-12-20` (1,725 rows, 0 missing, 0 nulls). Columns: `date, purchase_bid_mwh, sell_bid_mwh, mcv_mwh, final_scheduled_volume_mwh, mcp_rs_mwh, weighted_mcp_rs_mwh`.
-- **15-min (`data/iex/dam_15min.{csv,parquet}`):** `2025-07-01` → `2026-12-20` (51,648 rows = 538 days × 96 blocks, 0 missing, 0 nulls; 862 congested blocks = 1.67%). Cross-check to daily: max MCP error `₹0.007/MWh`.
+- **15-min (`data/iex/dam_15min.{csv,parquet}`):** `2022-04-01` → `2026-12-20` (**165,600 rows** = 1,725 days × 96 blocks, 0 missing, 0 nulls). Cross-check to daily: max MCP error `₹0.0075/MWh`.
+- **Complementary IEX segments (`scripts/fetch_iex_segments.py`):**
+  - `rtm_daily.{csv,parquet}` (`2022-04-01 → 2026-12-20`, 1,725 rows) + `rtm_15min.{csv,parquet}` (**165,564 rows**; 1 partial live day `2026-12-20` 62 blks, 1 anomaly `2026-09-09`).
+  - `gdam_daily.{csv,parquet}` (1,725 rows; hydro/wind/RE breakdown), `hpdam_daily.{csv,parquet}` (1,380 rows; 178 non-null), `tam/trade-details_2026_12.parquet` (4,229 rows) + `tam/tam_weekly.parquet` (6 rows).
+- **Grid-India Daily PSP (`scripts/fetch_grid_india_psp.py`, `scripts/parse_grid_india_psp.py`):** 81 real `.xls` (`2026-10-01 → 2026-12-19`, `bad=0`) → empirical RLDC weights (`psp_empirical_weights.json`: Load `WR=33.5%, SR=27.1%, NR=26.9%, ER=11.3%, NER=1.2%`).
+- **Weather Data (`data/weather/`):**
+  - `open_meteo_historical/rldc_daily.parquet` (31,032 rows, `2022-04-01 → 2026-12-19`) — **ERA5 ground truth ONLY (banned as signal!).**
+  - `open_meteo_archived_forecasts/chunks/`: all 12 chunks of `2024` cached (`r=+0.9838` vs ERA5 `T2m`); `2025–2026` paused during Open-Meteo rate-limit cooldown.
+  - `weathernext3/wn3_res_0p05_latest.parquet` (6,480 rows, 18 hubs × 360h, `2026-12-20T00:00Z`, pure `zarr + obstore` ADC auth, zero `xarray`/`pandas`).
+  - `noaa_cfsv2/cfsv2_24h_rldc_monthly.parquet` (**5,130 rows × 32 cols**, 57/57 months `2022-04 → 2026-12`, true **24H diurnal mean** `*.avrg.grib.grb2` — **replaces `00Z`**: L0 `TMP r_anom=+0.614`, `HDD_18=+0.438`, `DSWRF=+0.434`, `DDR←TMP_anom r=+0.406 (p=0.0063)`, `DDR←PRATE_anom L0 r=−0.492 (p=0.0007) / L1 −0.465 (p=0.0017)`, `DirAcc 67.4%`). Old `00Z` kept in `backfill/` / `cfsv2_rldc_monthly.parquet`.
+  - `ecmwf_seas5/rldc_seas5_daily_latest.parquet` (3,294 rows, `2026-12-20 → 2027-06-20`).
 - **Validation/EDA Script:** [scripts/analyze_dam_and_ticks.py](scripts/analyze_dam_and_ticks.py).
 
 ### 2. MCX Electricity Futures Tick Data (`TickData/`)
@@ -24,7 +34,7 @@ Explore profitable trading strategies for MCX Electricity Futures (`ELECDMBL`, B
 
 ### 3. Short-Range Weather (0–15 days): Google WeatherNext 3
 - **Flagship:** `weathernext_3_0_0` (1-hr steps, 360h / 15-day lead on 00/06/12/18 UTC runs; `0.05°` T2m/Td2m, `0.1°` wind/solar/precip; precomputed `_mean, _p10, _p25, _p50, _p75, _p90`).
-- **Action needed:** Submit WeatherNext Data Request form (`itsmohitanand@gmail.com`, ~5–7 business days approval).
+- **Action needed:** Approved for `itsmohitanand@gmail.com` (`gcloud` + ADC authenticated). `res_0p05` live fetch works cleanly via pure `zarr + obstore` (no `xarray`/`pandas`).
 - **Recommended zero-cost fast path:** `gs://weathernext_3_0_0_statistics/zarr/predictions.zarr` (**Requester Pays OFF**) via `xarray` + `zarr` + `obstore` (`chunks=None, consolidated=True`).
   - **No full-globe download:** Zarr v3 sharding uses **45×45 inner chunks** (~4.5°×4.5° at 0.1°); HTTP byte-range reads pull only targeted India hubs (~1 chunk/hub).
   - **Skip BigQuery** for backfills (1 TiB/mo free tier, easy to overshoot) and avoid `weathernext_3_0_0_ensembles` (Requester Pays ON in `us-east1`).
@@ -68,8 +78,31 @@ Explore profitable trading strategies for MCX Electricity Futures (`ELECDMBL`, B
   - `60 min`: median **`₹20.0/MWh`** (mean `₹35.3`) — starting to clear friction cleanly.
   - `Daily H-L`: avg **`₹195–₹207/MWh`** (2026-H2) — **~20–30×** RT taker friction! Sweet spot is **multi-hour to multi-day / delivery-month convergence** (or passive market-making inside the spread).
 
+## Verified Winning Strategies & 3-Month Walk-Forward Summary (`2025-Q3 → 2026-Q4`, Real Bid/Ask, 1 Lot = 50 MWh)
+Full interactive dashboard: [reports/master_research_dashboard.html](reports/master_research_dashboard.html).
+Full reports: [walkforward_3m_results.md](reports/walkforward_3m_results.md), [s2v2_stress_test.md](reports/s2v2_stress_test.md), [intraday_regime_findings.md](reports/intraday_regime_findings.md), [l1_execution_findings.md](reports/l1_execution_findings.md), [cfsv2_findings.md](reports/cfsv2_findings.md), [robustness_and_portfolio.md](reports/robustness_and_portfolio.md).
+
+1. **Strategy 1 — D-1 DAM Drift (`14:00 IST`, Rank 1 delivery month):**
+   - `DAM≥300 Close(t+1) Penny+1t` (`15m` passive, `+₹1.58/MWh` saved, `t=+2.63`): **+₹1,71,650**, **6/6 pos Q**, **15/15 (100%) roll 3m**, D-Sh **`+2.24`**, MaxDD **`−₹17,537`**.
+   - `DAM≥300 Close(t+2)` taker: **+₹2,87,330**, **6/6 pos Q**, **15/15 (100%) roll 3m**, D-Sh **`+2.71`**, MaxDD **`−₹32,344`**.
+   - `WF-Adaptive Combo Close(t+1)`: **+₹1,67,598**, **6/6 pos Q**, **15/15 (100%) roll 3m**, D-Sh **`+2.49`**, MaxDD **`−₹17,558`**.
+   - *Rule:* Only works **inside the delivery month** on Rank 1; fails on Rank 2/3 & roll days.
+2. **Strategy 2v2 — Pre-12:00 IST `ΔDAM` + Same-Day Morning `RTM(t, 00–09/11 IST)`:**
+   - **12/12 untouched 3-month block OOS (`2024-Q1 → 2026-Q4`, `n=1,084`):** `R²=+0.647, IC=+0.805, Dir=77.9%, MAE=₹325, res_R²=+0.352, 2026 res_R²=+0.391` (vs old `F3_base` `+0.555 / +0.167`).
+   - `S2v2 (00–09, 4h buf) |ŷ|≥350 → Close(t+1)`: **+₹1,11,433**, **6/6 pos Q**, **13/15 roll 3m**, WR `62.1%`, PF `2.28`, `t=+2.40`, D-Sh **`+1.90`**, MaxDD **`−₹19,201`**, `p_sign=0.0096`.
+   - `S2v2 ALL (57f) |ŷ|≥350 → Close(t+1)`: **+₹1,03,430**, **6/6 pos Q**, D-Sh **`+1.83`**, `p_sign=0.0136` (`Close(t+2)`: **+₹1,29,862**).
+   - *Audit catch:* Fixed `.shift(-1)` missing `.over("ticker")` bug in pre-12 scripts (eliminated `+₹111k` spurious expiry-roll jumps!). Old `F3_base` without morning RTM is dead (`+₹7,925, t=+0.23`).
+3. **Strategy 3 — BOM Regime Anchoring (`Day 1–5 → Expiry`, `n=16` comp + live `2026-12`):**
+   - `D1/14d Base`: Comp16 **+₹3,03,119** (D-Sh `+2.19`, `14/14` roll 3m); **All17 incl. live `2026-12` (`−₹46,755`)** = **+₹2,56,363** (D-Sh `+1.74`, MaxDD `−₹85,878`, `14/15` roll 3m). With **`SL ₹350`**: cuts live Dec loss to `−₹18,317`, MaxDD **`−₹57,439`** (`+₹2,19,906`).
+   - `D5/14d Base`: Comp16 **+₹2,10,097** (D-Sh `+1.91`); **All17 incl. live `2026-12` (`−₹29,283`)** = **+₹1,80,814** (D-Sh `+1.56`, MaxDD `−₹71,831`, `13/15` roll 3m).
+4. **Combined 3-Strategy Daily-MTM Portfolio (`S2v2 + S1-t+2 + S3 D5`, 3 Lots, Incl. Live `2026-12`!):**
+   - Daily-MTM `corr(S2v2, S3 D5) = −0.097`, `corr(S1-Penny, S3 D5) = −0.021`.
+   - **`S2v2 (1) + S1-t+2 (1) + S3 D5 (1)`:** Comp16 **`+₹5,81,632` (D-Sh `+3.34`)** | All17 **`+₹5,55,712` (D-Sh `+3.08`, MaxDD `−₹52,644`, 6/6 pos Q, 15/15 = 100% pos roll 3m, worst 3m `+₹18,457`!)**.
+   - **`S1-t+2 (1) + S3 D5 (1)` (2L):** All17 **`+₹4,68,144` (D-Sh `+2.86`, MaxDD `−₹58,566`, 15/15 = 100% pos roll 3m!)**.
+5. **Killed / Demoted Ideas:** Standalone L1 (`OFI/OBI/micro/STF`, `−₹5 to −₹7/MWh` taker), S4 MeanRev (`−₹130k, 0/6 Q, t=−2.91`), S4b Mom (`76%` from single `2026-Q4` quarter!), naive `1/rem_days` S2 sizing, DoW/overnight/expiry-week rules, CFSv2 binary `D5` gate.
+
 ## Next Build Steps
-1. Build **nowcast DDR tracker**: exact realized-so-far `(Σ MCP_d·MCV_d) / (Σ MCV_d)` vs live `ELECDMBL` price each trading day (check mispricing & negative `MCP–MCV` covariance bias!).
-2. Scrape complementary IEX segments (`RTM`, `GDAM`, `HPDAM`, `TAM`) and ingest **NOAA CFSv2** (`s3://noaa-cfs-pds`) + **Grid-India Daily PSP** (`.xlsx`).
-3. Build **JAX/NumPy seasonal + weather + fundamental underlying model** (with weekly seasonality, lag-1 AR, CDD/precip/coal/hydro) + **L1 order book features** (microprice, OBI, OFI) for entry timing / volatility sizing.
-4. Once WeatherNext 3 Gmail approval arrives, hook up `gs://weathernext_3_0_0_statistics/zarr/predictions.zarr` (`obstore` + `xarray`) over the RLDC hubs for 0–15 day repricing.
+1. Finish & parse **NOAA CFSv2 true 24-hour mean** (`backfill_24h/` → `cfsv2_24h_rldc_monthly.parquet`) to test `DSWRF` + diurnal `T2m` vs `00Z`.
+2. Resume **Open-Meteo `previous-runs` `2025–2026`** hourly chunks gently after IP cooldown and plug into `S2v2` (`00–09/11 IST` + archived weather!).
+3. Parse **CWC Weekly Reservoir PDFs** (hydro buffer) & expand **Grid-India Daily PSP** backfill beyond `2026-10..12` (FY-aware `_fileDate`).
+4. Paper-trade / live-score `S2v2` + `S1 (Penny+1t)` + `S3 (SL ₹350)` starting Monday `2026-12-21` (blind DAM prediction: **S2v2 `+₹625 → ₹7,342/MWh`** vs Sun `₹6,718`).

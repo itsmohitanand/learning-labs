@@ -10,4 +10,6 @@ dependencies = [
     "zarr>=3.4.2",
     "obstore>=0.12.1",
     "google-auth>=2.63.7",
+    "xgboost>=3.4.1",
+    "xlrd>=2.0.2",
 ]

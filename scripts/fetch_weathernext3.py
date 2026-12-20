@@ -176,40 +176,64 @@ def extract_group(
         hub_lat_idx.append(li)
         hub_lon_idx.append(lo)
 
-    # Slice tight India bbox [lat_min..lat_max, lon_min..lon_max] per init batch to minimize byte-range calls
-    li_min, li_max = min(hub_lat_idx), max(hub_lat_idx) + 1
-    lo_min, lo_max = min(hub_lon_idx), max(hub_lon_idx) + 1
-    rel_li = np.array([i - li_min for i in hub_lat_idx])
-    rel_lo = np.array([j - lo_min for j in hub_lon_idx])
+    # Group hubs by unique (chunk_lat, chunk_lon) inner chunk (45x45) so we read
+    # ONLY the ~16 chunks containing our 18 hubs instead of the ~100-chunk India bbox!
+    unique_chunks: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
+    for hi, (li, lo) in enumerate(zip(hub_lat_idx, hub_lon_idx)):
+        key = (li // 45, lo // 45)
+        unique_chunks.setdefault(key, []).append((hi, li, lo))
+    print(
+        f"[{group_name}] 18 hubs map to {len(unique_chunks)} unique 45x45 inner chunks "
+        f"(vs bbox {(max(hub_lat_idx)-min(hub_lat_idx))//45+1}x{(max(hub_lon_idx)-min(hub_lon_idx))//45+1})",
+        flush=True,
+    )
 
     available = [v for v in var_names if v in grp]
     print(f"[{group_name}] variables ({len(available)}): {available}", flush=True)
 
+    # Contiguous lead slice (0..n_l) is fastest for Zarr v3 sharded reads
+    lead_end = int(lead_idx[-1]) + 1
+    n_h = len(HUBS)
+    n_l = lead_end
+
+    def fetch_one_var(it: int, v: str) -> tuple[str, np.ndarray]:
+        arr = grp[v]
+        out = np.empty((n_h, n_l), dtype=np.float32)
+        for (_, _), members in unique_chunks.items():
+            lis = [m[1] for m in members]
+            los = [m[2] for m in members]
+            r0, r1 = min(lis), max(lis) + 1
+            c0, c1 = min(los), max(los) + 1
+            # Single inner-chunk byte-range read across all lead shards (1..lead_end)
+            block = np.asarray(arr[int(it), 0:lead_end, r0:r1, c0:c1], dtype=np.float32)
+            for hi, li, lo in members:
+                out[hi, :] = block[:, li - r0, lo - c0]
+        return v, out.reshape(-1)
+
     chunks_out: list[pl.DataFrame] = []
     t0 = time.time()
     for pos, it in enumerate(idxs, 1):
-        # Single-init bounding-box read per variable; pick exact 18 hubs in NumPy
-        n_h = len(HUBS)
-        n_l = len(lead_idx)
         data: dict[str, object] = {
             "init_time": np.repeat(str(init_times[it]), n_h * n_l),
-            "lead_hour": np.tile(lead_hours[lead_idx], n_h),
+            "lead_hour": np.tile(lead_hours[:n_l], n_h),
             "hub": np.repeat([h[0] for h in HUBS], n_l),
             "region": np.repeat([h[1] for h in HUBS], n_l),
         }
-        for v in available:
-            arr = grp[v]
-            # Check dimension order (expected: init_time, lead_time, lat, lon)
-            sub = np.asarray(arr[int(it), lead_idx, li_min:li_max, lo_min:lo_max], dtype=np.float32)
-            # Pick (lead, hub) -> transpose to (hub, lead) -> flatten
-            pts = sub[:, rel_li, rel_lo].T.reshape(-1)
-            data[v] = pts
-        chunks_out.append(pl.DataFrame(data))
-        if pos == 1 or pos % 5 == 0 or pos == len(idxs):
+        for vi, v in enumerate(available, 1):
+            tv = time.time()
+            _, flat = fetch_one_var(int(it), v)
+            data[v] = flat
             print(
-                f"  [{group_name}] {pos}/{len(idxs)} ({init_times[it]}) elapsed={time.time() - t0:.1f}s",
+                f"  [{group_name}] init {pos}/{len(idxs)} var {vi}/{len(available)} "
+                f"{v} ({time.time() - tv:.1f}s)",
                 flush=True,
             )
+        chunks_out.append(pl.DataFrame(data))
+        print(
+            f"  [{group_name}] init {pos}/{len(idxs)} DONE ({init_times[it]}) "
+            f"total={time.time() - t0:.1f}s",
+            flush=True,
+        )
 
     return pl.concat(chunks_out)
 
