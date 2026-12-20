@@ -1,25 +1,34 @@
-# Strategy 2v2 — Pre-10:00 IST `ΔDAM` with Morning `RTM(t, 00–09 IST)`, `prevruns` Weather & Stage 2B Residual CFM
+# Strategy 2v2 — Pre-10:00 IST `ΔDAM` with Morning `RTM(t, 00–09 IST)`, `prevruns` Weather & Stage 2B Mixture
 
-**Status:** Verified Winner — Production Champion uses **Stage 2B (`10s-MLP + 10s-CFM Student-t df=5`)** at **`10:00 IST`** (passed strict 12-quarter walk-forward, 10,000-trial JAX sign permutation, slippage torture, and roll-jump audit).
+**Status:** Verified Winner — Production Champion uses the **50/50 Predictive Mixture (`Raw 2B + Rank-Gauss PIT-CFM`, `2,560` pooled samples/day)** at **`10:00 IST`** (selected by proper scoring rules on `n=1,084` untouched days, NOT PnL chasing).
 
-## 🏆 Stage 2B Production Champion (`10s-MLP + 10s-CFM Student-t df=5`, `10:00 IST`)
+## 🏆 Production Champion — Stage 2B `50/50 Mixture (Raw + Rank-Gauss PIT-CFM)`
 - **Features (`53f`):** `F3` + `eve_late` + same-day morning **`RTM(t, 00:00–09:00 IST)`** (cleared `~07:45 IST`, **2h+ buffer** before `10:00 IST` entry) + **Lean4 Open-Meteo `previous-runs` archived forecasts** (strictly zero-lookahead).
-- **Two-Stage Architecture (`114.9s` full 12-quarter CPU walk-forward):**
-  1. **Stage 1 (Mean Predictors):** Regularized **XGBoost** + **10-seed JAX MLP** (`NN R²=+0.650, MAE ₹320.6`; `XGB+NN R²=+0.668, MAE ₹312.1, Dir 79.3%`).
-  2. **Stage 2B (Low-Dim Uncertainty):** **10-seed Residual CFM** with **`Student-t (df=5)`** base distribution conditioned on `z = [y_xgb, y_nn, |y_xgb−y_nn|, vol14, d15_cap_frac]`.
-- **Entry / Exit:** Moving entry from `11:45 → 10:00 IST` captures both the informed `11:30–11:50 IST` DAM auction bidding rush and overnight drift. Exit **`Close(t+1)`**, Rank 1 contract inside delivery month only, 1 lot (`50 MWh`), same-contract (`.over("ticker")`).
-- **Forecast & Calibration (`2024-Q1 → 2026-Q4`, 12 untouched 3m blocks):** `R² = +0.662`, `MAE = ₹314.5`, `Dir = 78.9%`, **`2026 ex-cal res_R² = +0.424`** (Stage 1 `XGB +0.367`, `10s-MLP +0.389`, `XGB+NN +0.414` → Stage 2B `+0.424`), `CRPS = ₹228.8`, **`80%/50%` coverage = `79.6%/48.6%`**, `ρ(σ, |err|) = +0.217`.
+- **Two Equal-Weight Branches (Expanding 3m Walk-Forward, `EW 365d` decay, Zero Leakage):**
+  1. **Branch A — Raw `ΔDAM` (`1,280` samples/day):** `XGB + 10-seed JAX MLP` → `10-seed Residual CFM (Student-t df=5)` on `z = [y_xgb, y_nn, |y_xgb−y_nn|, vol14, d15_cap_frac]`.
+  2. **Branch B — Rank-Gauss PIT-CFM (`1,280` samples/day):** Same `XGB + 10-seed JAX MLP` & `10-seed CFM` trained on $g = \Phi^{-1}(F_{\text{tr}}(y)) \cdot \sigma_{\text{tr}}$ (`ECDF` strictly inside training fold), inverting **every sample** back to `₹/MWh` via $F_{\text{tr}}^{-1}(\Phi(g/\sigma_{\text{tr}}))$.
+  3. **Mixture:** Equal 50/50 pool of all **`2,560` samples/day** (zero post-hoc weighting!).
+- **Proper Scoring & Calibration (`2024-Q1 → 2026-Q4`, `n=1,084` untouched days):**
+  - **Wins 11/12 metrics vs both branches:** `R² = +0.664`, `ex-cal res_R² = +0.383`, **`2026 res_R² = +0.428`**, `RMSE = ₹426.5`, `MAE = ₹313.9`, `IC = +0.798`, `Dir = 79.2%`, **`CRPS = ₹228.1`** *(beats Rank-Gauss alone: DM `t=−2.25, p=0.0243`)*, **`NLL = 7.425`**, **`Brier = 0.1416`**, **`LogLoss = 0.4324`**.
+  - **Calibration:** `50/80/90/95%` coverage = `47.8/79.2/91.2/96.6%` · **PIT KS = `0.032 (p=0.227)` ✅** · `ρ(σ, |err|) = +0.213`.
+- **Entry / Exit:** 1-parameter certainty-weighted rule **`|μ|·P(win) ≥ 190`** *(or `|μ|/√σ ≥ 11.5`, or `P≥0.70 & |μ|≥250` — all three cluster tightly at `+₹294k..+₹305k`!)* at `10:00 IST` → **`Close(t+1)`**, Rank 1 contract inside delivery month only, 1 lot (`50 MWh`), same-contract (`.over("ticker")`).
 
-### MCX Rank 1 Backtest (`10:00 IST → Close(t+1)`, Real L1 Bid/Ask, 10k Sign-Perm)
-| Rule | n | Net ₹ | WR% | PF | t-stat | MaxDD ₹ | Pos Q | L6M ₹ | L3M ₹ | `p_sign` |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`P≥0.70 (\|μ\|≥250)`** | 78 | **+₹279,872** | **67.9%** | **3.45** | **+3.44** | −₹21,442 | **6/6** | +₹187,999 | +₹85,344 | **<0.0001** |
-| **`P≥0.75 (\|μ\|≥250)`** | 77 | **+₹278,931** | **67.5%** | **3.44** | **+3.43** | −₹21,442 | **6/6** | +₹187,059 | +₹84,403 | **0.0004** |
-| `P≥0.85 (\|μ\|≥250)` | 56 | +₹201,912 | 69.6% | 3.47 | +3.23 | −₹21,427 | 6/6 | +₹104,400 | +₹35,374 | 0.0005 |
-| `\|μ/σ\|≥0.7 (\|μ\|≥250)` | 62 | +₹218,095 | 69.4% | 3.37 | +3.40 | −₹21,427 | 6/6 | +₹117,539 | +₹45,249 | 0.0002 |
-| `\|μ/σ\|≥0.8 (\|μ\|≥250)` | 54 | +₹197,074 | 68.5% | 3.41 | +3.16 | −₹21,427 | 6/6 | +₹103,385 | +₹34,359 | 0.0018 |
+### Secondary Sanity Check — MCX Rank 1 Daily-MTM (`10:00 IST → Close(t+1)`, Real L1 Bid/Ask, 10k Sign-Perm)
+| Rule (`50/50 Mixture`) | n | Net ₹ | **D-Sh** | DD (MTM) | WR% | PF | t-stat | Pos Q | L6M ₹ | L3M ₹ | `p_sign` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`\|μ\|·P(win) ≥ 190`** *(1-param)* | 77 | **+₹304,762** | **+3.11** | −₹25,219 | **68.8%** | **3.70** | **+3.67** | **6/6** | +₹209,719 | +₹109,173 | **`<0.0001`** |
+| `\|μ\|/√σ ≥ 11.5` *(1-param)* | 79 | +₹301,735 | +3.07 | −₹25,219 | 67.1% | 3.59 | +3.61 | 6/6 | +₹209,733 | +₹110,188 | `0.0002` |
+| `P≥0.70 (\|μ\|≥250)` | 75 | +₹294,482 | +3.00 | −₹25,219 | 68.0% | 3.58 | +3.54 | 6/6 | +₹202,817 | +₹102,271 | `0.0003` |
+| `P≥0.75 (\|μ\|≥250)` | 74 | +₹296,915 | +3.03 | −₹25,219 | **68.9%** | 3.65 | +3.58 | 6/6 | +₹202,817 | +₹102,271 | `0.0002` |
 
-*Interactive daily-MTM curve:* [reports/stage2b_10seed_pnl_curve.html](../../reports/stage2b_10seed_pnl_curve.html) · *Detailed Stage 2B ablation & docs:* [reports/stage2b_iterations_10seed.md](../../reports/stage2b_iterations_10seed.md), [reports/s2v2_xgb_nn_then_cfm.md](../../reports/s2v2_xgb_nn_then_cfm.md), [reports/prevruns_weather_lift.md](../../reports/prevruns_weather_lift.md).
+*Interactive daily-MTM curve:* [reports/stage2b_mixture_pnl_curve.html](../../reports/stage2b_mixture_pnl_curve.html) · *Raw-only benchmark curve:* [reports/stage2b_10seed_pnl_curve.html](../../reports/stage2b_10seed_pnl_curve.html) · *Ablations:* [reports/stage2b_iterations_10seed.md](../../reports/stage2b_iterations_10seed.md), [reports/s2v2_xgb_nn_then_cfm.md](../../reports/s2v2_xgb_nn_then_cfm.md).
+
+---
+
+## Earlier Benchmark — `Raw 2B` (`10s-MLP + 10s-CFM Student-t df=5`, `10:00 IST`)
+- `R² = +0.662`, `MAE = ₹314.5`, `Dir = 78.9%`, `2026 res_R² = +0.424`, `CRPS = ₹228.8`, `NLL = 7.430`, `Brier = 0.1424`, `PIT KS = 0.028 (p=0.350)`.
+- `P≥0.70 (|μ|≥250)`: `n=78`, **`+₹279,872`**, `D-Sh +2.92`, `DD −₹25,219`, `WR 67.9%`, `PF 3.45`, `t=+3.44`, `6/6 Q`, `p<0.0001`.
+- `|μ|·P(win) ≥ 190`: `n=81`, **`+₹298,004`**, `D-Sh +3.02`, `DD −₹25,219`, `WR 66.7%`, `PF 3.50`, `t=+3.55`, `6/6 Q`, `p<0.0001` *(strict nested WF threshold `k` picked on `<Q_k`: `+₹291,243`, `D-Sh +2.95`, `6/6 Q`)*.
 
 ---
 

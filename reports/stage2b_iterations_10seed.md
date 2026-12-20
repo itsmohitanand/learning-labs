@@ -62,3 +62,30 @@ Upgrading Stage 1 from `5` to `10` independent JAX MLP seeds (`50.7s` Stage 1, *
 | `\|μ/σ\|≥1.0` | 44 | **+₹140,396** | 65.9% | 2.72 | +2.39 | -₹21,427 | **6/6** | +₹76,112 | +₹28,810 | 0.0105 |
 
 **Key takeaway:** Doubling Stage 1 MLP seeds removes the `P≥0.70 → P≥0.75` cliff seen with `5s-MLP` (`₹284.7k → ₹242.4k` becomes a razor-flat **`₹277.4k → ₹279.9k → ₹278.9k`** plateau across `P≥0.65..0.75`), lifts `P≥0.70` win rate (`64.9% → 67.9%`), profit factor (`3.29 → 3.45`), and `t`-stat (`+3.38 → +3.44`), and drives the 10k sign-permutation `p`-value below `0.0001` (`0/10,000` trials). All 9/9 plateau rows are `6/6` positive quarters.
+
+## 4. Target Transform & Pure Statistical Promotion: `50/50 Mixture (Raw + Rank-Gauss PIT-CFM)`
+
+Judged FIRST by **proper scoring rules & calibration** across all **`n = 1,084` untouched days (`2024-Q1 → 2026-Q4`)**, NOT MCX PnL:
+- **Tested transforms** (`ECDF` fitted strictly inside each training fold `< Q_k_start`): `Raw ΔDAM`, `Clip (p1..p99)`, `Uniform Q[1..1000]` (rejected: `R² +0.598, 26rR² +0.298, CRPS 247.9`), `Rank-Gauss g = Φ⁻¹(F_tr(y)) · σ_tr` (sample-wise `F_tr⁻¹` inversion to avoid Jensen bias), and **`50/50 Predictive Mixture`** (`1,280 Raw + 1,280 Rank-Gauss = 2,560` pooled samples/day).
+
+### Proper Scoring Rules & Calibration (`n = 1,084`, 12 Untouched Quarters)
+
+| Model | `R²` | `res_R²` | `26rR²` | `RMSE` | `MAE` | `IC` | `Dir%` | **`CRPS`** | **`NLL`** | **`Brier`** | **`LogLoss`** | `50/80%` Cov | PIT KS (`p`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `1. Raw 2B (1,280s)` | +0.662 | +0.379 | +0.424 | 427.9 | 314.5 | +0.796 | 78.9% | 228.8 | 7.430 | 0.1424 | 0.4345 | **48.6 / 79.6%** | **0.028 (0.350)** |
+| `2. Rank-Gauss PIT (1,280s)` | +0.663 | +0.381 | **+0.428** | 427.3 | 315.0 | +0.797 | 78.8% | 229.4 | 7.441 | 0.1422 | 0.4342 | 45.2 / 77.8% | 0.044 (0.029) |
+| **`3. 50/50 Mixture (2,560s)`** | **+0.664** | **+0.383** | **+0.428** | **426.5** | **313.9** | **+0.798** | **79.2%** | **228.1** | **7.425** | **0.1416** | **0.4324** | **47.8 / 79.2%** | **0.032 (0.227)** |
+
+- **Paired Diebold-Mariano (Newey-West HAC, lag=5):** `Rank-Gauss − Raw` is a **statistical tie** on every loss (`CRPS p=0.60, AE p=0.75, SE p=0.79, NLL p=0.43, Brier p=0.92`). `Mixture − Rank-Gauss` **statistically wins on `CRPS` (`−1.38, t=−2.25, p=0.0243`)**. `Mixture − Raw` improves all 5 proper scores directionally (`t=−0.66` to `−1.25`, `p=0.21–0.51`).
+- **2026-only `CRPS` (`n=353`):** Raw `238.32` · Rank-Gauss `237.98` · **`50/50 Mixture 237.38`**.
+
+### Secondary Sanity Check — MCX Rank 1 Daily-MTM (`10:00 IST → Close(t+1)`, 1 Lot = 50 MWh)
+
+| Rule (`50/50 Mixture`) | `n` | Net ₹ | **D-Sh** | **DD (MTM)** | WR% | PF | `t` | Pos Q | L6M ₹ | L3M ₹ | `p_sign` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`\|μ\|·P(win) ≥ 190`** *(1-param)* | 77 | **+₹304,762** | **+3.11** | −₹25,219 | **68.8%** | **3.70** | **+3.67** | **6/6** | **+₹209,719** | **+₹109,173** | **<0.0001** |
+| **`\|μ\|/√σ ≥ 11.5`** *(1-param)* | 79 | **+₹301,735** | **+3.07** | −₹25,219 | 67.1% | 3.59 | +3.61 | **6/6** | **+₹209,733** | **+₹110,188** | **0.0002** |
+| **`P≥0.70 (\|μ\|≥250)`** | 75 | **+₹294,482** | **+3.00** | −₹25,219 | 68.0% | 3.58 | +3.54 | **6/6** | **+₹202,817** | **+₹102,271** | **0.0003** |
+| **`P≥0.75 (\|μ\|≥250)`** | 74 | **+₹296,915** | **+3.03** | −₹25,219 | **68.9%** | **3.65** | +3.58 | **6/6** | **+₹202,817** | **+₹102,271** | **0.0002** |
+
+*(Exact `L6M/L3M` & trade logs: [stage2b_mixture_pnl_curve.html](stage2b_mixture_pnl_curve.html). Scripts: [test_quantile_target.py](../scripts/test_quantile_target.py), [stat_compare_raw_vs_rankgauss.py](../scripts/stat_compare_raw_vs_rankgauss.py), [plot_stage2b_mixture_pnl.py](../scripts/plot_stage2b_mixture_pnl.py).)*
