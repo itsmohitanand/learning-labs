@@ -90,12 +90,13 @@ Full reports: [walkforward_3m_results.md](reports/walkforward_3m_results.md), [s
 2. **Strategy 2v2 — Pre-10:00 IST `ΔDAM` + Morning `RTM(t, 00–09 IST)` + `prevruns` Weather + JAX Flow Matching:**
    - **Shock & timing discovery:** `11:30–11:50 IST` (`+₹32/MWh` in 2026, `ρ=+0.548, p=2.9e-15` vs unpublished `ΔDAM`) is informed `DAM` auction bidding flow. Moving entry from `11:55 → 10:00 IST` (using `RTM 00–09` cleared `~07:45 IST`) captures **both** the auction rush and overnight drift.
    - **Real 4.7-yr `RTM(00–09)` congestion signal:** `cong>0` (`n=131`) drops ex-DOW `ΔDAM` by **`−₹180/MWh` (`t=−2.55, p=0.0119`)** (`≥4`: `−₹213/MWh`).
-   - **🏆 NEW ALL-TIME RECORD — Stage 2B (`XGB + 5-seed JAX MLP` → Low-Dim `10-seed Residual CFM`, `z=[y_xgb, y_nn, dis, vol14, d15_cap_frac]`, `Student-t df=5`):**
-     - **12/12 untouched 3m blocks (`2024-Q1 → 2026-Q4`):** **`R²=+0.662, MAE=₹314.4, Dir=78.8%, 2026 res_R²=+0.424`** | **`CRPS=₹228.6, 80%/50% cov = 79%/48%` (exact!), `ρ(σ,|err|)=+0.218`**.
+   - **🏆 NEW ALL-TIME RECORD — Stage 2B (`XGB + 10-seed JAX MLP` → Low-Dim `10-seed Residual CFM`, `z=[y_xgb, y_nn, dis, vol14, d15_cap_frac]`, `Student-t df=5`):**
+     - **12/12 untouched 3m blocks (`2024-Q1 → 2026-Q4`, `114.9s` CPU):** Stage 1 `XGB+NN R²=+0.668 (MAE=₹312.1, Dir=79.3%)` → Stage 2B **`R²=+0.662, MAE=₹314.5, Dir=78.9%`** | **`CRPS=₹228.8, 80%/50% cov = 79.6%/48.6%` (exact!), `ρ(σ,|err|)=+0.217`** *(5s-MLP ablation ex-calendar `2026 res_R²=+0.424`)*.
      - **Real MCX PnL (`10:00 → P1`, 1-day hold, 10k sign-perm):**
-       - `P≥0.70 (|μ|≥250)`: `n=77`, **`+₹2,84,722`, `6/6` pos Q, WR `64.9%`, PF `3.29`, `t=+3.38`, MaxDD `−₹21,442`, L6M `+₹1,90,840`, L3M `+₹98,447`, `p=0.0006`!**
-       - `|μ/σ|≥0.7 (|μ|≥250)`: `n=63`, **`+₹2,29,171`, `6/6` Q, WR `68.3%`, PF `3.40`, `t=+3.42`, MaxDD `−₹21,427`, `p=0.0005`!**
-       - `P≥0.85 (|μ|≥250)`: `n=57`, **`+₹2,00,567`, `6/6` Q, WR `70.2%`, PF `3.45`, `t=+3.28`, `p=0.0008`!** (All 9/9 plateau rows = `6/6` Q, `DD −₹21.4k`!)
+       - `P≥0.70 (|μ|≥250)`: `n=78`, **`+₹2,79,872`, `6/6` pos Q, WR `67.9%`, PF `3.45`, `t=+3.44`, MaxDD `−₹21,442`, L3M `+₹85,344`, `p<0.0001`!**
+       - `P≥0.75 (|μ|≥250)`: `n=77`, **`+₹2,78,931`, `6/6` Q, WR `67.5%`, PF `3.44`, `t=+3.43`, MaxDD `−₹21,442`, L3M `+₹84,403`, `p=0.0004`!** *(Flat `0.70→0.75` plateau!)*
+       - `|μ/σ|≥0.7 (|μ|≥250)`: `n=62`, **`+₹2,18,095`, `6/6` Q, WR `69.4%`, PF `3.37`, `t=+3.40`, MaxDD `−₹21,427`, `p=0.0002`!**
+       - `P≥0.85 (|μ|≥250)`: `n=56`, **`+₹2,01,912`, `6/6` Q, WR `69.6%`, PF `3.47`, `t=+3.23`, MaxDD `−₹21,427`, `p=0.0005`!**
    - *Earlier benchmark (`+ Lean4 Prevruns 53f`, `3-Way Blend: XGB + Ridge + 5-seed LayerNorm JAX CFM`, `|ŷ/σ_cfm|≥0.8` @ `10:00 → P1`):* `R²=+0.662, MAE=₹319.2`, **`+₹2,29,752`, `6/6` Q, WR `65.4%`, PF `3.05`, `t=+3.36`, MaxDD `−₹21,427`**.
    - *Also see:* [stage2b_iterations_10seed.md](reports/stage2b_iterations_10seed.md), [s2v2_xgb_nn_then_cfm.md](reports/s2v2_xgb_nn_then_cfm.md), [decay_check_3m_6m.html](reports/decay_check_3m_6m.html), [intramonth_pnl_profile.html](reports/intramonth_pnl_profile.html), [prevruns_weather_lift.md](reports/prevruns_weather_lift.md).
    - *Audit catch:* Fixed `.shift(-1)` missing `.over("ticker")` bug in pre-12 scripts (eliminated `+₹111k` spurious expiry-roll jumps!). Old `F3_base` without morning RTM is dead (`+₹7,575, t=+0.22`).

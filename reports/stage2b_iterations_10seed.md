@@ -28,3 +28,30 @@ Strictly **one change at a time** on the exact same Stage-1 OOF predictions (`53
 | `|μ/σ|≥0.8 (|μ|≥250)` | 54 | **+₹206,771** | 68.5% | 3.53 | +3.30 | -₹21,427 | 6/6 | +₹113,651 | +₹44,625 | 0.0007 |
 | `|μ/σ|≥0.9 (|μ|≥250)` | 48 | **+₹151,872** | 66.7% | 2.93 | +2.60 | -₹21,427 | 6/6 | +₹81,661 | +₹34,359 | 0.0060 |
 | `|μ/σ|≥1.0` | 41 | **+₹117,105** | 65.9% | 2.44 | +2.09 | -₹21,427 | 6/6 | +₹56,644 | +₹28,810 | 0.0188 |
+
+## 3. Production Check: 10-Seed Stage 1 JAX MLP + 10-Seed Stage 2B Student-`t(df=5)` CFM
+
+Upgrading Stage 1 from `5` to `10` independent JAX MLP seeds (`50.7s` Stage 1, **`114.9s` total runtime** for full 12-quarter walk-forward on CPU) while keeping the winning Stage 2B config (`z = [y_xgb, y_nn, |y_xgb−y_nn|, vol14, d15_cap_frac]`, `10-seed` Residual CFM, `Student-t df=5`):
+
+- **Stage 1 alone (`10-seed MLP`):** `NN R² = +0.650 (MAE ₹320.6)` *(slightly beats regularized XGB alone)*; `XGB + NN` blend `R² = +0.668 (MAE ₹312.1, Dir 79.3%)`.
+
+### Forecast & Calibration Comparison (`5s-MLP` vs `10s-MLP` into `10s-CFM Student-t df=5`)
+
+| Config | `R²` | `MAE` ₹ | `Dir%` | **`CRPS`** ₹ | `80% / 50%` Cov | `ρ(σ,\|err\|)` |
+|---|---:|---:|---:|---:|---:|---:|
+| `5s-MLP + 10s-CFM Student-t(df=5)` | +0.662 | 314.4 | 78.8% | **228.6** | 79% / 48% | +0.218 |
+| **`10s-MLP + 10s-CFM Student-t(df=5)`** | **+0.662** | **314.5** | **78.9%** | **228.8** | **79.6% / 48.6%** | **+0.217** |
+
+*Note: `2026 res_R²` is omitted for the `10s-MLP` quick verification run because that inline check passed `y_cal = 0.0` (producing raw 2026 `R²`, not ex-calendar `res_R²`); the comparable ex-calendar `2026 res_R² = +0.424` is from the `5s-MLP` ablation table in Section 1.*
+
+### MCX Rank 1 Backtest (`10s-MLP + 10s-CFM Student-t df=5`, `10:00 IST → Close(t+1)`, 1 Lot = 50 MWh, 10k Sign-Perm)
+
+| Rule | `n` | Net ₹ | WR% | PF | `t` | DD ₹ | Pos Q | L3M ₹ | `p_sign` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`P≥0.70 (\|μ\|≥250)`** | 78 | **+₹279,872** | **67.9%** | **3.45** | **+3.44** | -₹21,442 | **6/6** | +₹85,344 | **<0.0001** (`0.0000`) |
+| **`P≥0.75 (\|μ\|≥250)`** | 77 | **+₹278,931** | **67.5%** | **3.44** | **+3.43** | -₹21,442 | **6/6** | +₹84,403 | **0.0004** |
+| **`P≥0.85 (\|μ\|≥250)`** | 56 | **+₹201,912** | **69.6%** | **3.47** | **+3.23** | -₹21,427 | **6/6** | +₹35,374 | **0.0005** |
+| **`\|μ/σ\|≥0.7 (\|μ\|≥250)`** | 62 | **+₹218,095** | **69.4%** | **3.37** | **+3.40** | -₹21,427 | **6/6** | +₹45,249 | **0.0002** |
+| **`\|μ/σ\|≥0.8 (\|μ\|≥250)`** | 54 | **+₹197,074** | **68.5%** | **3.41** | **+3.16** | -₹21,427 | **6/6** | +₹34,359 | **0.0018** |
+
+**Key takeaway:** Doubling Stage 1 MLP seeds removes the `P≥0.70 → P≥0.75` cliff seen with `5s-MLP` (`₹284.7k → ₹242.4k` becomes a razor-flat **`₹279.9k → ₹278.9k`** plateau), lifts `P≥0.70` win rate (`64.9% → 67.9%`), profit factor (`3.29 → 3.45`), and `t`-stat (`+3.38 → +3.44`), and drives the 10k sign-permutation `p`-value below `0.0001` (`0/10,000` trials).
