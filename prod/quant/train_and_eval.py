@@ -52,25 +52,24 @@ def main() -> int:
     wf = run_stage2_oof(s1, cfg, freq=args.freq)
 
     print(f"\n=== PROPER SCORING & CALIBRATION ({args.freq}, n={len(wf['y_true'])}) ===")
-    s_raw, _ = score_distribution("Raw 2B (1,280s)", wf["S_raw"], wf["y_true"], wf["y_cal"], wf["dates"])
-    s_rg, v_rg = score_distribution("Rank-Gauss PIT (1,280s)", wf["S_rg"], wf["y_true"], wf["y_cal"], wf["dates"])
-    s_mix, v_mix = score_distribution("50/50 Mixture (2,560s)", wf["S_mix"], wf["y_true"], wf["y_cal"], wf["dates"])
-    for row in (s_raw, s_rg, s_mix):
+    s_raw, v_raw = score_distribution("DeltaDAM_RawCFM (primary)", wf["S_raw"], wf["y_true"], wf["y_cal"], wf["dates"])
+    s_rg, v_rg = score_distribution("DeltaDAM_RankGaussCFM", wf["S_rg"], wf["y_true"], wf["y_cal"], wf["dates"])
+    for row in (s_raw, s_rg):
         print(json.dumps(row))
-    mu_d, t_d, p_d = newey_west_dm(v_mix["crps"] - v_rg["crps"], lag=5)
-    print(f"Diebold-Mariano CRPS (Mixture - RankGauss): diff={mu_d:+.4f}, t={t_d:+.2f}, p={p_d:.4f}")
+    mu_d, t_d, p_d = newey_west_dm(v_raw["crps"] - v_rg["crps"], lag=5)
+    print(f"Diebold-Mariano CRPS (Raw - RankGauss): diff={mu_d:+.4f}, t={t_d:+.2f}, p={p_d:.4f}")
 
-    S_mix = wf["S_mix"]
+    S_raw = wf["S_raw"]
     pred_df = pl.DataFrame({
         "date": wf["dates"],
-        "mu": S_mix.mean(axis=1),
-        "sd": S_mix.std(axis=1),
-        "p_win": np.maximum((S_mix > 0.0).mean(axis=1), 1.0 - (S_mix > 0.0).mean(axis=1)),
+        "mu": S_raw.mean(axis=1),
+        "sd": S_raw.std(axis=1),
+        "p_win": np.maximum((S_raw > 0.0).mean(axis=1), 1.0 - (S_raw > 0.0).mean(axis=1)),
     })
     mcx_panel = load_mcx_rank1_panel(TICK_DIR)
     ddr_map = compute_monthly_ddr_map(iex["dam_daily"])
 
-    print(f"\n=== MCX ELECDMBL BACKTEST (MorningPulse, freq={args.freq}, Expiry->DDR) ===")
+    print(f"\n=== MCX ELECDMBL BACKTEST (MorningPulse on DeltaDAM_RawCFM, freq={args.freq}, Expiry->DDR) ===")
     for mode, thr, min_mu in [
         ("mu_times_p", 190.0, 0.0),
         ("sqrt_sigma", 11.5, 0.0),

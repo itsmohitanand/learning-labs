@@ -197,8 +197,13 @@ def fit_production_model(
     s1: pl.DataFrame,
     feat_cols: list[str],
     cfg: DeltaDAMConfig,
+    *,
+    branch: str = "raw",
 ) -> DeltaDAMModel:
-    """Fit the final DeltaDAMModel on full history + Stage-1 OOF (refit_full=False)."""
+    """Fit the final DeltaDAMModel on full history + Stage-1 OOF (refit_full=False).
+
+    Default `branch='raw'` trains `DeltaDAM_RawCFM_v1` (1 XGB + 10 MLPs + 10 CFMs = 20 NNs).
+    """
     X_full = df.select(feat_cols).to_numpy().astype(np.float64)
     y_full = df["target_delta_dam"].to_numpy().astype(np.float64)
     w_full = ew_weights(np.array([d.toordinal() for d in df["date"].to_list()], dtype=np.float64), cfg.ew_half_life_days)
@@ -208,20 +213,25 @@ def fit_production_model(
     cap_oof = s1["d15_cap_frac"].to_numpy()
 
     model = DeltaDAMModel(cfg)
-    model.branches_ = [
-        model.fit_branch_from_oof(
-            name="raw", transform=IdentityTransform(),
-            X_all=X_full, y_all=y_full, w_all=w_full,
-            y_xgb_oof=s1["raw_xgb"].to_numpy(), y_nn_oof=s1["raw_nn"].to_numpy(),
-            w_oof=w_oof, y_oof_true=yt_oof, vol14_oof=vol_oof, cap_frac_oof=cap_oof,
-            stage1_seed=cfg.stage1_seed + 99, stage2_seed=cfg.stage2_seed + 99,
-        ),
-        model.fit_branch_from_oof(
+    raw_b = model.fit_branch_from_oof(
+        name="raw", transform=IdentityTransform(),
+        X_all=X_full, y_all=y_full, w_all=w_full,
+        y_xgb_oof=s1["raw_xgb"].to_numpy(), y_nn_oof=s1["raw_nn"].to_numpy(),
+        w_oof=w_oof, y_oof_true=yt_oof, vol14_oof=vol_oof, cap_frac_oof=cap_oof,
+        stage1_seed=cfg.stage1_seed + 99, stage2_seed=cfg.stage2_seed + 99,
+    )
+    if branch == "raw":
+        model.name = "DeltaDAM_RawCFM_v1"
+        model.branches_ = [raw_b]
+    elif branch == "rank_gauss":
+        model.name = "DeltaDAM_RankGaussCFM_v1"
+        model.branches_ = [model.fit_branch_from_oof(
             name="rank_gauss", transform=RankGaussTransform(),
             X_all=X_full, y_all=y_full, w_all=w_full,
             y_xgb_oof=s1["g_xgb"].to_numpy(), y_nn_oof=s1["g_nn"].to_numpy(),
             w_oof=w_oof, y_oof_true=yt_oof, vol14_oof=vol_oof, cap_frac_oof=cap_oof,
             stage1_seed=cfg.stage1_seed + 99, stage2_seed=cfg.stage2_seed + 99,
-        ),
-    ]
+        )]
+    else:
+        raise ValueError(f"Unsupported branch={branch!r}; choose 'raw' or 'rank_gauss'")
     return model

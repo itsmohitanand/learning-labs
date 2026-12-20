@@ -85,7 +85,7 @@ class DeltaDAMModel:
       - `predict_distribution(X, vol14, cap_frac)` for live morning inference.
     """
 
-    name: str = "DeltaDAMModel_50_50_Mixture_v1"
+    name: str = "DeltaDAM_RawCFM_v1"
 
     def __init__(self, config: DeltaDAMConfig | None = None) -> None:
         self.config = config or DeltaDAMConfig()

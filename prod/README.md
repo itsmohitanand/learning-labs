@@ -4,10 +4,10 @@ Clean, modular, **zero-`pandas`** production package (Polars + NumPy + JAX + XGB
 
 ## Strategy & Model Naming
 - **Winning Strategy:** **`MorningPulse`** (`ELECDMBL_MorningPulse_v1`) — pre-`10:00 IST` Rank 1 delivery-month `ELECDMBL` trade exploiting morning `RTM(t, 00:00–09:00 IST)` surprise + weather forecasts before the `11:30–11:50 IST` DAM auction rush and overnight drift.
-  - Primary 1-parameter rule: enter 1 lot (`50 MWh`) in `sign(μ)` when **`|μ| · P(win) ≥ 190`**, flat, and inside delivery month; exit `Close(t+1)` on the exact same contract.
-- **Complete Model:** **`DeltaDAMModel`** (`DeltaDAMModel_50_50_Mixture_v1`) — 50/50 predictive mixture (`2,560` pooled samples/day) of:
-  - **Branch A (`raw`):** `IdentityTransform` → `XGB + 10-seed JAX MLP` → `10-seed Residual CFM (Student-t df=5)`.
-  - **Branch B (`rank_gauss`):** `RankGaussTransform` ($\Phi^{-1}(F_{\text{tr}}(y)) \cdot \sigma_{\text{tr}}$) → `XGB + 10-seed JAX MLP` → `10-seed Residual CFM` → sample-wise $F_{\text{tr}}^{-1}$ inversion.
+  - Primary 1-parameter rule: enter 1 lot (`50 MWh`) in `sign(μ)` when **`|μ| · P(win) ≥ 190`**, flat, and inside delivery month; exit `Close(t+1)` (or exact DDR if expiry day) on the exact same contract.
+- **Primary Model (`latest.pkl`):** **`DeltaDAM_RawCFM_v1`** (`1 XGB + 10 MLPs + 10 Student-t Residual CFMs = 20 NNs`, `1,280` samples/day, `refit_full=False`).
+  - Also evaluated side-by-side in `walkforward.py`: **`DeltaDAM_RankGaussCFM_v1`** (`RankGaussTransform` $\Phi^{-1}(F_{\text{tr}}(y)) \cdot \sigma_{\text{tr}}$). **`Raw` wins** on `CRPS` (`₹226.6` vs `₹228.4`), `R²` (`+0.671` vs `+0.665`), `2026 res_R²` (`+0.438` vs `+0.435`), and `PIT` uniformity (`p=0.500` vs `0.279`).
+  - *Why `RankGaussTransform` vs uniform `Quantile[1..1000]`?* Uniform `[1..1000]` squashes tail spacing (`R²` drops to `+0.598`, `CRPS` worsens to `₹247.9`); Rank-Gauss stretches ranks through $\Phi^{-1}$ to preserve smooth Gaussian tails while bounding extreme outliers.
 
 ## Package Layout
 ```text
