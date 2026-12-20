@@ -6,9 +6,17 @@ Explore profitable trading strategies for MCX Electricity Futures (`ELECDMBL`, B
 2. **Tick / L1 order book data** (`TickData/`, `ELECDMBL` futures) to estimate short-term price uncertainty, liquidity/spread friction, and micro-alpha.
 3. **Stat-arb & horizon discovery**: First priority is identifying the **fee-viable tradeable horizon** — finding where expected edge clears bid-ask spread + exchange/tax fees.
 
-## Engineering Rules & Tech Stack
+## Engineering Rules, Tech Stack & Repo Layout
 - **Environment:** Managed with `uv` (`pyproject.toml` + `.venv`). Installed: `polars 2.2.0`, `numpy 2.5.5`, `jax 0.12.1`, `scipy 1.18.1`.
 - **NO `pandas`** and avoid slow/inefficient Python row loops. Vectorize everything in Polars/NumPy/JAX and cache processed datasets as Parquet.
+- **Repository Structure:**
+  - **`prod/`** — Clean, modular production codebase for winning strategy **`MorningPulse`** (`ELECDMBL_MorningPulse_v1`) powered by **`DeltaDAMModel`** (50/50 Raw + Rank-Gauss PIT-CFM mixture):
+    - `prod/quant/models/` — Reusable ML blocks (`RegularizedXGBModel`, `JaxMLPRegressor`, `JaxEWRidgeModel`, `JaxResidualCFM`, `RankGaussTransform`, `WinsorizeTransform`, `IdentityTransform`).
+    - `prod/quant/` — `features.py` (53f), `composite.py` (`DeltaDAMModel`), `validation.py` (CRPS/NLL/Brier/PIT/DM HAC), `strategy.py` (`MorningPulse`), `backtest.py`, `train_and_eval.py`.
+    - `prod/tech/` — `config.py`, `costs.py`, `data_feeds.py`, `execution.py` (`RiskGuard`, `PaperExecutionEngine`, `BrokerAdapter`), `runner.py`.
+    - `prod/datasets/` — `builder.py` (atomic cached parquet datasets + manifest audit).
+    - `prod/jobs/training/` (`download_training_data.py`, `build_training_dataset.py`, `train_model.py`) & `prod/jobs/local/` (`job_1000_morning_entry.py`, `job_1200_auction_check.py`, `job_1400_dam_refresh.py`) + `crontab.example`.
+  - **`analysis/`** — Archived exploratory research (`analysis/scripts/`, `analysis/reports/`, `analysis/strategies/`).
 
 ## Data Inventory
 ### 1. IEX Day-Ahead Market (DAM)
