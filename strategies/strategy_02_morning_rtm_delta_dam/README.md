@@ -8,18 +8,18 @@
   1. **Stage 1 (Mean Predictors):** Regularized **XGBoost** + **10-seed JAX MLP** (`NN R²=+0.650, MAE ₹320.6`; `XGB+NN R²=+0.668, MAE ₹312.1, Dir 79.3%`).
   2. **Stage 2B (Low-Dim Uncertainty):** **10-seed Residual CFM** with **`Student-t (df=5)`** base distribution conditioned on `z = [y_xgb, y_nn, |y_xgb−y_nn|, vol14, d15_cap_frac]`.
 - **Entry / Exit:** Moving entry from `11:45 → 10:00 IST` captures both the informed `11:30–11:50 IST` DAM auction bidding rush and overnight drift. Exit **`Close(t+1)`**, Rank 1 contract inside delivery month only, 1 lot (`50 MWh`), same-contract (`.over("ticker")`).
-- **Forecast & Calibration (`2024-Q1 → 2026-Q4`, 12 untouched 3m blocks):** `R² = +0.662`, `MAE = ₹314.5`, `Dir = 78.9%`, `CRPS = ₹228.8`, **`80%/50%` coverage = `79.6%/48.6%`**, `ρ(σ, |err|) = +0.217` *(5s-MLP ablation ex-calendar `2026 res_R² = +0.424`)*.
+- **Forecast & Calibration (`2024-Q1 → 2026-Q4`, 12 untouched 3m blocks):** `R² = +0.662`, `MAE = ₹314.5`, `Dir = 78.9%`, **`2026 ex-cal res_R² = +0.424`** (Stage 1 `XGB +0.367`, `10s-MLP +0.389`, `XGB+NN +0.414` → Stage 2B `+0.424`), `CRPS = ₹228.8`, **`80%/50%` coverage = `79.6%/48.6%`**, `ρ(σ, |err|) = +0.217`.
 
 ### MCX Rank 1 Backtest (`10:00 IST → Close(t+1)`, Real L1 Bid/Ask, 10k Sign-Perm)
-| Rule | n | Net ₹ | WR% | PF | t-stat | MaxDD ₹ | Pos Q | L3M ₹ | `p_sign` |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`P≥0.70 (\|μ\|≥250)`** | 78 | **+₹279,872** | **67.9%** | **3.45** | **+3.44** | −₹21,442 | **6/6** | +₹85,344 | **<0.0001** |
-| **`P≥0.75 (\|μ\|≥250)`** | 77 | **+₹278,931** | **67.5%** | **3.44** | **+3.43** | −₹21,442 | **6/6** | +₹84,403 | **0.0004** |
-| `P≥0.85 (\|μ\|≥250)` | 56 | +₹201,912 | 69.6% | 3.47 | +3.23 | −₹21,427 | 6/6 | +₹35,374 | 0.0005 |
-| `\|μ/σ\|≥0.7 (\|μ\|≥250)` | 62 | +₹218,095 | 69.4% | 3.37 | +3.40 | −₹21,427 | 6/6 | +₹45,249 | 0.0002 |
-| `\|μ/σ\|≥0.8 (\|μ\|≥250)` | 54 | +₹197,074 | 68.5% | 3.41 | +3.16 | −₹21,427 | 6/6 | +₹34,359 | 0.0018 |
+| Rule | n | Net ₹ | WR% | PF | t-stat | MaxDD ₹ | Pos Q | L6M ₹ | L3M ₹ | `p_sign` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`P≥0.70 (\|μ\|≥250)`** | 78 | **+₹279,872** | **67.9%** | **3.45** | **+3.44** | −₹21,442 | **6/6** | +₹187,999 | +₹85,344 | **<0.0001** |
+| **`P≥0.75 (\|μ\|≥250)`** | 77 | **+₹278,931** | **67.5%** | **3.44** | **+3.43** | −₹21,442 | **6/6** | +₹187,059 | +₹84,403 | **0.0004** |
+| `P≥0.85 (\|μ\|≥250)` | 56 | +₹201,912 | 69.6% | 3.47 | +3.23 | −₹21,427 | 6/6 | +₹104,400 | +₹35,374 | 0.0005 |
+| `\|μ/σ\|≥0.7 (\|μ\|≥250)` | 62 | +₹218,095 | 69.4% | 3.37 | +3.40 | −₹21,427 | 6/6 | +₹117,539 | +₹45,249 | 0.0002 |
+| `\|μ/σ\|≥0.8 (\|μ\|≥250)` | 54 | +₹197,074 | 68.5% | 3.41 | +3.16 | −₹21,427 | 6/6 | +₹103,385 | +₹34,359 | 0.0018 |
 
-*Detailed Stage 2B ablation & docs:* [reports/stage2b_iterations_10seed.md](../../reports/stage2b_iterations_10seed.md), [reports/s2v2_xgb_nn_then_cfm.md](../../reports/s2v2_xgb_nn_then_cfm.md), [reports/prevruns_weather_lift.md](../../reports/prevruns_weather_lift.md).
+*Interactive daily-MTM curve:* [reports/stage2b_10seed_pnl_curve.html](../../reports/stage2b_10seed_pnl_curve.html) · *Detailed Stage 2B ablation & docs:* [reports/stage2b_iterations_10seed.md](../../reports/stage2b_iterations_10seed.md), [reports/s2v2_xgb_nn_then_cfm.md](../../reports/s2v2_xgb_nn_then_cfm.md), [reports/prevruns_weather_lift.md](../../reports/prevruns_weather_lift.md).
 
 ---
 

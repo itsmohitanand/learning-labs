@@ -91,10 +91,10 @@ Full reports: [walkforward_3m_results.md](reports/walkforward_3m_results.md), [s
    - **Shock & timing discovery:** `11:30–11:50 IST` (`+₹32/MWh` in 2026, `ρ=+0.548, p=2.9e-15` vs unpublished `ΔDAM`) is informed `DAM` auction bidding flow. Moving entry from `11:55 → 10:00 IST` (using `RTM 00–09` cleared `~07:45 IST`) captures **both** the auction rush and overnight drift.
    - **Real 4.7-yr `RTM(00–09)` congestion signal:** `cong>0` (`n=131`) drops ex-DOW `ΔDAM` by **`−₹180/MWh` (`t=−2.55, p=0.0119`)** (`≥4`: `−₹213/MWh`).
    - **🏆 NEW ALL-TIME RECORD — Stage 2B (`XGB + 10-seed JAX MLP` → Low-Dim `10-seed Residual CFM`, `z=[y_xgb, y_nn, dis, vol14, d15_cap_frac]`, `Student-t df=5`):**
-     - **12/12 untouched 3m blocks (`2024-Q1 → 2026-Q4`, `114.9s` CPU):** Stage 1 `XGB+NN R²=+0.668 (MAE=₹312.1, Dir=79.3%)` → Stage 2B **`R²=+0.662, MAE=₹314.5, Dir=78.9%`** | **`CRPS=₹228.8, 80%/50% cov = 79.6%/48.6%` (exact!), `ρ(σ,|err|)=+0.217`** *(5s-MLP ablation ex-calendar `2026 res_R²=+0.424`)*.
-     - **Real MCX PnL (`10:00 → P1`, 1-day hold, 10k sign-perm):**
-       - `P≥0.70 (|μ|≥250)`: `n=78`, **`+₹2,79,872`, `6/6` pos Q, WR `67.9%`, PF `3.45`, `t=+3.44`, MaxDD `−₹21,442`, L3M `+₹85,344`, `p<0.0001`!**
-       - `P≥0.75 (|μ|≥250)`: `n=77`, **`+₹2,78,931`, `6/6` Q, WR `67.5%`, PF `3.44`, `t=+3.43`, MaxDD `−₹21,442`, L3M `+₹84,403`, `p=0.0004`!** *(Flat `0.70→0.75` plateau!)*
+     - **12/12 untouched 3m blocks (`2024-Q1 → 2026-Q4`, `119.5s` CPU):** Stage 1 `XGB+NN R²=+0.668 (MAE=₹312.1, Dir=79.3%, 2026 res_R²=+0.414)` → Stage 2B **`R²=+0.662, MAE=₹314.5, Dir=78.9%, 2026 res_R²=+0.424`** | **`CRPS=₹228.8, 80%/50% cov = 79.6%/48.6%` (exact!), `ρ(σ,|err|)=+0.217`**.
+     - **Real MCX PnL (`10:00 → P1`, 1-day hold, 10k sign-perm, all 9/9 plateau rows `6/6` pos Q):**
+       - `P≥0.70 (|μ|≥250)`: `n=78`, **`+₹2,79,872`, `6/6` pos Q, WR `67.9%`, PF `3.45`, `t=+3.44`, MaxDD `−₹21,442`, L6M `+₹1,87,999`, L3M `+₹85,344`, `p<0.0001`!**
+       - `P≥0.75 (|μ|≥250)`: `n=77`, **`+₹2,78,931`, `6/6` Q, WR `67.5%`, PF `3.44`, `t=+3.43`, MaxDD `−₹21,442`, L6M `+₹1,87,059`, L3M `+₹84,403`, `p=0.0004`!** *(Flat `0.65→0.75` plateau!)*
        - `|μ/σ|≥0.7 (|μ|≥250)`: `n=62`, **`+₹2,18,095`, `6/6` Q, WR `69.4%`, PF `3.37`, `t=+3.40`, MaxDD `−₹21,427`, `p=0.0002`!**
        - `P≥0.85 (|μ|≥250)`: `n=56`, **`+₹2,01,912`, `6/6` Q, WR `69.6%`, PF `3.47`, `t=+3.23`, MaxDD `−₹21,427`, `p=0.0005`!**
    - *Earlier benchmark (`+ Lean4 Prevruns 53f`, `3-Way Blend: XGB + Ridge + 5-seed LayerNorm JAX CFM`, `|ŷ/σ_cfm|≥0.8` @ `10:00 → P1`):* `R²=+0.662, MAE=₹319.2`, **`+₹2,29,752`, `6/6` Q, WR `65.4%`, PF `3.05`, `t=+3.36`, MaxDD `−₹21,427`**.
