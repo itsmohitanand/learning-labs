@@ -1,0 +1,20 @@
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Large raw / cached datasets (reproducible via scripts/)
+TickData/
+data/
+
+# OS / editor
+.DS_Store
+*.swp
+.vscode/
+.idea/
+
+# Credentials / secrets
+.env
+*.json.key
+*credentials*.json

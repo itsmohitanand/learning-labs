@@ -1,0 +1,13 @@
+[project]
+name = "mcx-electricity-futures"
+version = "0.1.0"
+description = "MCX India electricity futures research: IEX DAM fundamentals, tick-reconstructed order book, horizon & stat-arb analysis"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy",
+    "polars",
+    "jax",
+    "zarr>=3.4.2",
+    "obstore>=0.12.1",
+    "google-auth>=2.63.7",
+]
