@@ -22,7 +22,7 @@ Explore profitable trading strategies for MCX Electricity Futures (`ELECDMBL`, B
 - **Grid-India Daily PSP (`scripts/fetch_grid_india_psp.py`, `scripts/parse_grid_india_psp.py`):** 81 real `.xls` (`2026-10-01 → 2026-12-19`, `bad=0`) → empirical RLDC weights (`psp_empirical_weights.json`: Load `WR=33.5%, SR=27.1%, NR=26.9%, ER=11.3%, NER=1.2%`).
 - **Weather Data (`data/weather/`):**
   - `open_meteo_historical/rldc_daily.parquet` (31,032 rows, `2022-04-01 → 2026-12-19`) — **ERA5 ground truth ONLY (banned as signal!).**
-  - `open_meteo_archived_forecasts/chunks/`: all 12 chunks of `2024` cached (`r=+0.9838` vs ERA5 `T2m`); `2025–2026` paused during Open-Meteo rate-limit cooldown.
+  - `open_meteo_archived_forecasts/rldc_prevruns_daily.parquet` (**31,032 rows** = 18 hubs × 1,724 days, `2022-04-01 → 2026-12-19`, **100% complete**, zero errors, `t2m_fcst_d1` 98.9% non-null, `precip/wind/sw` full `2024–2026` — strictly zero-lookahead!).
   - `weathernext3/wn3_res_0p05_latest.parquet` (6,480 rows, 18 hubs × 360h, `2026-12-20T00:00Z`, pure `zarr + obstore` ADC auth, zero `xarray`/`pandas`).
   - `noaa_cfsv2/cfsv2_24h_rldc_monthly.parquet` (**5,130 rows × 32 cols**, 57/57 months `2022-04 → 2026-12`, true **24H diurnal mean** `*.avrg.grib.grb2` — **replaces `00Z`**: L0 `TMP r_anom=+0.614`, `HDD_18=+0.438`, `DSWRF=+0.434`, `DDR←TMP_anom r=+0.406 (p=0.0063)`, `DDR←PRATE_anom L0 r=−0.492 (p=0.0007) / L1 −0.465 (p=0.0017)`, `DirAcc 67.4%`). Old `00Z` kept in `backfill/` / `cfsv2_rldc_monthly.parquet`.
   - `ecmwf_seas5/rldc_seas5_daily_latest.parquet` (3,294 rows, `2026-12-20 → 2027-06-20`).
@@ -87,11 +87,16 @@ Full reports: [walkforward_3m_results.md](reports/walkforward_3m_results.md), [s
    - `DAM≥300 Close(t+2)` taker: **+₹2,87,330**, **6/6 pos Q**, **15/15 (100%) roll 3m**, D-Sh **`+2.71`**, MaxDD **`−₹32,344`**.
    - `WF-Adaptive Combo Close(t+1)`: **+₹1,67,598**, **6/6 pos Q**, **15/15 (100%) roll 3m**, D-Sh **`+2.49`**, MaxDD **`−₹17,558`**.
    - *Rule:* Only works **inside the delivery month** on Rank 1; fails on Rank 2/3 & roll days.
-2. **Strategy 2v2 — Pre-12:00 IST `ΔDAM` + Same-Day Morning `RTM(t, 00–09/11 IST)`:**
-   - **12/12 untouched 3-month block OOS (`2024-Q1 → 2026-Q4`, `n=1,084`):** `R²=+0.647, IC=+0.805, Dir=77.9%, MAE=₹325, res_R²=+0.352, 2026 res_R²=+0.391` (vs old `F3_base` `+0.555 / +0.167`).
-   - `S2v2 (00–09, 4h buf) |ŷ|≥350 → Close(t+1)`: **+₹1,11,433**, **6/6 pos Q**, **13/15 roll 3m**, WR `62.1%`, PF `2.28`, `t=+2.40`, D-Sh **`+1.90`**, MaxDD **`−₹19,201`**, `p_sign=0.0096`.
-   - `S2v2 ALL (57f) |ŷ|≥350 → Close(t+1)`: **+₹1,03,430**, **6/6 pos Q**, D-Sh **`+1.83`**, `p_sign=0.0136` (`Close(t+2)`: **+₹1,29,862**).
-   - *Audit catch:* Fixed `.shift(-1)` missing `.over("ticker")` bug in pre-12 scripts (eliminated `+₹111k` spurious expiry-roll jumps!). Old `F3_base` without morning RTM is dead (`+₹7,925, t=+0.23`).
+2. **Strategy 2v2 — Pre-10:00 IST `ΔDAM` + Morning `RTM(t, 00–09 IST)` + `prevruns` Weather + JAX Flow Matching:**
+   - **Shock & timing discovery:** `11:30–11:50 IST` (`+₹32/MWh` in 2026, `ρ=+0.548, p=2.9e-15` vs unpublished `ΔDAM`) is informed `DAM` auction bidding flow. Moving entry from `11:55 → 10:00 IST` (using `RTM 00–09` cleared `~07:45 IST`) captures **both** the auction rush and overnight drift.
+   - **Real 4.7-yr `RTM(00–09)` congestion signal:** `cong>0` (`n=131`) drops ex-DOW `ΔDAM` by **`−₹180/MWh` (`t=−2.55, p=0.0119`)** (`≥4`: `−₹213/MWh`).
+   - **🏆 Best Overall (`+ Lean4 Prevruns 53f`, `3-Way Blend: XGB + Ridge + 5-seed LayerNorm JAX CFM`, `|ŷ/σ_cfm|≥0.8` @ `10:00 → P1`):**
+     - **12/12 untouched 3m blocks (`2024-Q1 → 2026-Q4`):** **`R²=+0.662, IC=+0.814, MAE=₹319.2, res_R²=+0.379, 2026 res_R²=+0.416`** | **`CRPS=₹251.2, 50% cov=48.8%`**.
+     - **Real MCX PnL (`n=78`):** **`+₹2,29,752`, `6/6` pos Q, WR `65.4%`, PF `3.05`, `t=+3.36`, MaxDD `−₹21,427`, L6M `+₹1,30,894`, L3M `+₹49,921`!**
+   - *Standalone CFM 5-seed stability:* **5/5 seeds beat `XGB+Ridge` (`+₹131k`)** (`|μ/σ|≥0.8 P1`: `+₹166k` to `+₹266k`, median `+₹183k`).
+   - *Residual CFM (ensemble inside CFM):* **`+₹2,02,050` (`6/6` Q, `t=+2.79, p=0.0027`, `ρ(σ,|err|)=+0.234`)** — strong uncertainty gating, though centering CFM on `y−y_base` overfit the mean (`R² +0.652 → +0.566`) vs external 3-Way Blend (`+0.662`).
+   - *Also see:* [decay_check_3m_6m.html](reports/decay_check_3m_6m.html), [intramonth_pnl_profile.html](reports/intramonth_pnl_profile.html), [prevruns_weather_lift.md](reports/prevruns_weather_lift.md), [s2v2_flow_matching.md](reports/s2v2_flow_matching.md), [s2v2_residual_cfm.md](reports/s2v2_residual_cfm.md).
+   - *Audit catch:* Fixed `.shift(-1)` missing `.over("ticker")` bug in pre-12 scripts (eliminated `+₹111k` spurious expiry-roll jumps!). Old `F3_base` without morning RTM is dead (`+₹7,575, t=+0.22`).
 3. **Strategy 3 — BOM Regime Anchoring (`Day 1–5 → Expiry`, `n=16` comp + live `2026-12`):**
    - `D1/14d Base`: Comp16 **+₹3,03,119** (D-Sh `+2.19`, `14/14` roll 3m); **All17 incl. live `2026-12` (`−₹46,755`)** = **+₹2,56,363** (D-Sh `+1.74`, MaxDD `−₹85,878`, `14/15` roll 3m). With **`SL ₹350`**: cuts live Dec loss to `−₹18,317`, MaxDD **`−₹57,439`** (`+₹2,19,906`).
    - `D5/14d Base`: Comp16 **+₹2,10,097** (D-Sh `+1.91`); **All17 incl. live `2026-12` (`−₹29,283`)** = **+₹1,80,814** (D-Sh `+1.56`, MaxDD `−₹71,831`, `13/15` roll 3m).

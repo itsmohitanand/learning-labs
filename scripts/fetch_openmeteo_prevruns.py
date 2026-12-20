@@ -110,7 +110,7 @@ def fetch_chunk(start: str, end: str, batch: list[tuple], retries: int = 3) -> p
         except Exception as exc:  # noqa: BLE001
             last_err = exc
             if attempt < retries:
-                time.sleep(2.5 * attempt)
+                time.sleep(3.0 * attempt)
     raise RuntimeError(f"Failed {start}->{end}: {last_err}")
 
 
@@ -144,7 +144,7 @@ def main() -> int:
             part.write_parquet(cp)
             all_parts.append(part)
             print(f"[prevruns] {hs}..{he} batch {bi // 3 + 1}/6: {part.height} rows", flush=True)
-            time.sleep(0.3)
+            time.sleep(1.0)
 
     full = (
         pl.concat(all_parts, how="diagonal_relaxed")
