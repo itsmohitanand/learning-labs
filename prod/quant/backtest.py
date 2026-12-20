@@ -29,8 +29,14 @@ def run_backtest(
     mcx_panel: pl.DataFrame,
     predictions: pl.DataFrame,
     strategy: MorningPulseStrategy,
+    *,
+    ddr_map: dict[tuple[int, int], float] | None = None,
 ) -> dict:
-    """Simulate real L1 Bid/Ask execution (`10:00 IST -> Close(t+1)`, same-contract, daily-MTM)."""
+    """Simulate real L1 Bid/Ask execution (`10:00 IST -> Close(t+1)`, same-contract, daily-MTM).
+
+    If `ddr_map` is provided, trades whose exit day `d_p1` lands on expiry (no evening close)
+    settle at the exact monthly DDR instead of being silently dropped.
+    """
     mj = mcx_panel.join(
         predictions.select(["date", "mu", "sd", "p_win"]),
         on="date",
@@ -55,11 +61,18 @@ def run_backtest(
         )
         if dec.side == 0:
             continue
-        vals = [r["b10"], r["a10"], r["p1_cb"], r["p1_ca"]]
-        if not all(v is not None and np.isfinite(v) for v in vals):
+        if r["b10"] is None or r["a10"] is None or not (np.isfinite(r["b10"]) and np.isfinite(r["a10"])):
             continue
         ep = float(r["a10"] if dec.side > 0 else r["b10"])
-        xp = float(r["p1_cb"] if dec.side > 0 else r["p1_ca"])
+        if r["p1_cb"] is not None and r["p1_ca"] is not None and np.isfinite(r["p1_cb"]) and np.isfinite(r["p1_ca"]):
+            xp = float(r["p1_cb"] if dec.side > 0 else r["p1_ca"])
+        elif ddr_map is not None and r["d_p1"] == r["expiry"]:
+            ddr_val = ddr_map.get((r["expiry"].year, r["expiry"].month))
+            if ddr_val is None or not np.isfinite(ddr_val):
+                continue
+            xp = float(ddr_val)
+        else:
+            continue
         rt_fee = exact_rt_fee_rs(ep if dec.side > 0 else xp, xp if dec.side > 0 else ep, lots=lots)
         pnl = dec.side * (xp - ep) * lot_mwh - rt_fee
         trades.append({

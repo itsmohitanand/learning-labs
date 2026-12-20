@@ -22,12 +22,12 @@ from prod.tech.runner import run_daily_cycle
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="10:00 IST local job — MorningPulse entry signal")
-    ap.add_argument("--date", type=str, default=None, help="ISO date YYYY-MM-DD (default: latest RTM date)")
+    ap.add_argument("--date", type=str, default=None, help="ISO date YYYY-MM-DD (default: today)")
     ap.add_argument("--dry-run", action="store_true", help="Score only, do not submit orders")
-    ap.add_argument("--ticker", type=str, default=None, help="Active Rank 1 contract ticker")
+    ap.add_argument("--ticker", type=str, default=None, help="Active Rank 1 contract ticker (auto-checks delivery month)")
     ap.add_argument("--bid", type=float, default=None, help="Live L1 Bid price (₹/MWh)")
     ap.add_argument("--ask", type=float, default=None, help="Live L1 Ask price (₹/MWh)")
-    ap.add_argument("--in-deliv", action="store_true", help="Set when contract is inside delivery month")
+    ap.add_argument("--in-deliv", action="store_true", default=None, help="Override auto delivery-month check")
     args = ap.parse_args()
 
     td = dt.date.fromisoformat(args.date) if args.date else None

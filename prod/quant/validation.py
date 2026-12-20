@@ -85,12 +85,20 @@ def score_distribution(
         mv = float(np.max(-0.5 * z * z))
         nll_v[i] = -(mv + np.log(np.mean(np.exp(-0.5 * z * z - mv)) + 1e-300) - np.log(h[i] * np.sqrt(2.0 * np.pi)))
 
+    m_wk = np.array([d.isoweekday() <= 5 for d in dates])
+    r2_wk = 1.0 - float(se_v[m_wk].sum()) / (float(np.sum((y_true[m_wk] - y_true[m_wk].mean()) ** 2)) + 1e-9)
+    r2_res_wk = 1.0 - float(np.sum((ry[m_wk] - rp[m_wk]) ** 2)) / (float(np.sum((ry[m_wk] - ry[m_wk].mean()) ** 2)) + 1e-9)
+    dir_wk = float(np.mean(np.sign(y_true[m_wk]) == np.sign(mu[m_wk])) * 100.0)
+
     summary = {
         "name": name,
         "n": int(len(y_true)),
         "r2": round(r2, 3),
         "r2_res": round(r2_res, 3),
         "r2_26": round(r2_26, 3),
+        "r2_wk": round(r2_wk, 3),
+        "r2_res_wk": round(r2_res_wk, 3),
+        "dir_wk": round(dir_wk, 1),
         "rmse": round(float(np.sqrt(se_v.mean())), 1),
         "mae": round(float(ae_v.mean()), 1),
         "ic": round(float(stats.spearmanr(y_true, mu).statistic), 3),

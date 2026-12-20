@@ -32,30 +32,46 @@ prod/
 │   │   ├── xgb.py             # RegularizedXGBModel
 │   │   ├── mlp.py             # JaxMLPRegressor (LayerNorm + SiLU + skip, N-seed ensemble)
 │   │   └── cfm.py             # JaxResidualCFM (Student-t / Gaussian base noise, Heun ODE)
-│   ├── features.py            # Exact 53-feature builder (strictly <= 09:00 IST, zero lookahead)
+│   ├── features.py            # Exact 53-feature builder (strictly <= 09:00 IST, fail-closed live check)
 │   ├── composite.py           # DeltaDAMModel (composes Stage 1 + Stage 2B branches, save/load)
-│   ├── validation.py          # Expanding 3m walk-forward + CRPS, NLL, Brier, PIT KS, DM HAC
+│   ├── walkforward.py         # Separate calendar-aligned walk-forward (weekly / monthly / quarterly)
+│   ├── validation.py          # Proper scoring (CRPS, NLL, Brier, PIT KS, DM HAC) + Mon-Fri metrics
 │   ├── strategy.py            # MorningPulseConfig & MorningPulseStrategy
-│   ├── backtest.py            # Real L1 Bid/Ask MCX backtester, exact fees, daily-MTM, 10k sign-perm
-│   └── train_and_eval.py      # Single CLI: train, validate, backtest, and persist latest.pkl
+│   ├── backtest.py            # Real L1 Bid/Ask MCX backtester, exact fees, daily-MTM, Expiry->DDR
+│   └── train_and_eval.py      # Simple end-to-end CLI: walk-forward train, validate, backtest & save
 └── tech/
     ├── config.py              # Paths, ELECDMBL contract specs, fee schedule, risk limits
     ├── costs.py               # Exact statutory + brokerage fee calculator (single source of truth)
-    ├── data_feeds.py          # IEX / PSP-weighted weather / MCX L1 loaders + readiness check
-    ├── execution.py           # OrderIntent, Fill, RiskGuard, PaperExecutionEngine, BrokerAdapter
-    └── runner.py              # Daily live/paper cycle (~07:45 pull -> 09:45 predict -> 10:00 execute)
+    ├── data_feeds.py          # IEX / PSP-weighted weather / MCX L1 loaders + readiness checks
+    ├── execution.py           # OrderIntent, Fill, PositionLedger, RiskGuard, Paper & Broker adapters
+    └── runner.py              # Daily live/paper cycle (weekday/RTM/weather fail-closed + v2 advisory)
 ```
 
-## Quick Commands
-```bash
-# Offline training pipeline
-uv run python -m prod.jobs.training.download_training_data --only all
-uv run python -m prod.jobs.training.build_training_dataset --with-mcx
-uv run python -m prod.jobs.training.train_model --save-model
+## What to Run in Prod
 
-# Daily local jobs (Mon-Fri IST)
-uv run python -m prod.jobs.local.job_1000_morning_entry --dry-run
+### 1. Offline Training Pipeline (Quarterly or Weekly Retrain)
+```bash
+# Step 1: Refresh IEX (DAM/RTM/GDAM) & Open-Meteo previous-runs forecasts
+uv run python -m prod.jobs.training.download_training_data --only all
+
+# Step 2: Build & validate cached 53-feature training parquet (+ MCX Rank 1 panel)
+uv run python -m prod.jobs.training.build_training_dataset --with-mcx
+
+# Step 3: Walk-forward train, validate, backtest & save data/models/morning_pulse/latest.pkl
+#   --freq: quarterly (default), monthly, or weekly (ISO calendar weeks Mon->Sun)
+#   Note: refit_full=False (early-stopped 85/15 checkpoint avoids overfitting recent regime)
+uv run python -m prod.jobs.training.train_model --freq quarterly --save-model
+```
+
+### 2. Daily Local Jobs (Mon–Fri, IST — see `prod/jobs/crontab.example`)
+```bash
+# 10:00 IST — MorningPulse entry signal (pass live Rank 1 ticker; auto-checks delivery month & open position)
+uv run python -m prod.jobs.local.job_1000_morning_entry --ticker ELECDMBL30DEC26FUT --dry-run
+
+# 12:00 IST — Optional auction-close adverse-flow check (> ₹10/MWh against position)
 uv run python -m prod.jobs.local.job_1200_auction_check
+
+# 14:00 IST — Refresh printed DAM/RTM/GDAM, score yesterday's blind forecast, log info S1 drift
 uv run python -m prod.jobs.local.job_1400_dam_refresh --fetch
 ```
 

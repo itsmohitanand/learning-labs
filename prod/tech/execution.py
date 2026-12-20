@@ -60,6 +60,41 @@ class OpenPosition:
     entry_fee_rs: float
 
 
+class PositionLedger:
+    """JSON-backed stateful position ledger so live runner never stacks overlapping trades."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def load(self) -> OpenPosition | None:
+        if not self.path.exists():
+            return None
+        raw = json.loads(self.path.read_text(encoding="utf-8"))
+        if not raw:
+            return None
+        return OpenPosition(
+            strategy_id=raw["strategy_id"],
+            ticker=raw["ticker"],
+            side=int(raw["side"]),
+            lots=int(raw["lots"]),
+            entry_date=dt.date.fromisoformat(raw["entry_date"]),
+            planned_exit_date=dt.date.fromisoformat(raw["planned_exit_date"]) if raw.get("planned_exit_date") else None,
+            entry_px=float(raw["entry_px"]),
+            entry_fee_rs=float(raw["entry_fee_rs"]),
+        )
+
+    def save(self, pos: OpenPosition | None) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if pos is None:
+            if self.path.exists():
+                self.path.unlink()
+            return
+        d = asdict(pos)
+        d["entry_date"] = pos.entry_date.isoformat()
+        d["planned_exit_date"] = pos.planned_exit_date.isoformat() if pos.planned_exit_date else None
+        self.path.write_text(json.dumps(d, indent=2), encoding="utf-8")
+
+
 class RiskGuard:
     """Fail-closed pre-trade risk checks enforced before any order hits a broker."""
 

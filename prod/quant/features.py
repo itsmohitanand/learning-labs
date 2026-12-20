@@ -8,8 +8,11 @@ Every feature on date `t` is strictly known before 10:00 AM IST on day `t`:
 
 from __future__ import annotations
 
+import datetime as dt
 import numpy as np
 import polars as pl
+
+WEATHER_COLS: list[str] = ["df_cdd24_d1", "df_hdd18_d1", "df_wind_d1", "wx_t2m_rev17"]
 
 CALENDAR_COLS: list[str] = [
     "dow_next_1", "dow_next_2", "dow_next_3", "dow_next_4", "dow_next_5", "dow_next_6",
@@ -65,6 +68,7 @@ def build_feature_table(
     weather: pl.DataFrame,
     *,
     require_target: bool = True,
+    live_date: dt.date | None = None,
 ) -> tuple[pl.DataFrame, list[str], list[str]]:
     """Return `(df, feature_cols_53, calendar_cols)` ready for DeltaDAMModel."""
     dam15 = iex["dam_15min"]
@@ -198,6 +202,15 @@ def build_feature_table(
         df = df.filter(pl.col("target_delta_dam").is_finite() & pl.col("dam_vs_ma14").is_finite())
     else:
         df = df.filter(pl.col("dam_vs_ma14").is_finite())
+
+    if live_date is not None:
+        live_row = df.filter(pl.col("date") == live_date)
+        if live_row.is_empty():
+            raise ValueError(f"Missing feature row for live_date={live_date}")
+        for c in WEATHER_COLS + ["rtm_t_spd_00_09"]:
+            val = live_row[c][0]
+            if val is None or not np.isfinite(float(val)):
+                raise ValueError(f"Missing/NaN required live input '{c}' on {live_date} (fail-closed)")
 
     for c in FEATURE_COLS_53 + ["d15_cap_frac", "vol14_ddam"]:
         df = df.with_columns(pl.col(c).fill_null(0.0).fill_nan(0.0))

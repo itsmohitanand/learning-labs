@@ -206,6 +206,26 @@ def load_mcx_rank1_panel(
     )
 
 
+def is_contract_in_delivery_month(ticker: str, trade_date: dt.date) -> bool:
+    """Return True iff `trade_date` is inside `ticker`'s delivery month and strictly before expiry."""
+    exp = parse_expiry(ticker)
+    return (trade_date.year, trade_date.month) == (exp.year, exp.month) and trade_date < exp
+
+
+def compute_monthly_ddr_map(dam_daily: pl.DataFrame) -> dict[tuple[int, int], float]:
+    """Exact verified MCXCCL DDR settlement formula: round(sum(MCP * MCV) / sum(MCV))."""
+    agg = (
+        dam_daily.with_columns(
+            pl.col("date").dt.year().alias("yr"),
+            pl.col("date").dt.month().alias("mo"),
+            (pl.col("mcp_rs_mwh") * pl.col("mcv_mwh")).alias("wx_num"),
+        )
+        .group_by(["yr", "mo"])
+        .agg((pl.col("wx_num").sum() / pl.col("mcv_mwh").sum()).round(0).alias("ddr"))
+    )
+    return {(int(r["yr"]), int(r["mo"])): float(r["ddr"]) for r in agg.iter_rows(named=True)}
+
+
 def validate_morning_readiness(rtm_15min: pl.DataFrame, trade_date: dt.date, min_block: int = 35) -> tuple[bool, str]:
     """Fail-closed check ensuring RTM(t, 00:00-09:00 IST) is completely cleared before trading."""
     sub = rtm_15min.filter((pl.col("date") == trade_date) & (pl.col("block_idx") <= min_block))
@@ -216,3 +236,16 @@ def validate_morning_readiness(rtm_15min: pl.DataFrame, trade_date: dt.date, min
     if sub["mcp"].null_count() > 0:
         return False, f"Null MCP found in morning RTM for {trade_date}"
     return True, f"OK ({n}/{expected} blocks cleared for {trade_date})"
+
+
+def validate_weather_readiness(weather: pl.DataFrame, trade_date: dt.date) -> tuple[bool, str]:
+    """Fail-closed check ensuring live weather features for `trade_date` are non-null/finite."""
+    sub = weather.filter(pl.col("date") == trade_date)
+    if sub.is_empty():
+        return False, f"Missing weather row for {trade_date} (latest={weather['date'].max()})"
+    wx_cols = ["df_cdd24_d1", "df_hdd18_d1", "df_wind_d1", "wx_t2m_rev17"]
+    for c in wx_cols:
+        val = sub[c][0]
+        if val is None or not (val == val):  # NaN check without numpy import
+            return False, f"Null/NaN weather feature '{c}' for {trade_date}"
+    return True, f"OK (all 4 weather features present for {trade_date})"

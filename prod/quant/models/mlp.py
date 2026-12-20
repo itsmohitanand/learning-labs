@@ -103,6 +103,7 @@ class JaxMLPRegressor(PointModel):
         wd: float = 1e-2,
         x_noise: float = 0.08,
         val_frac: float = 0.15,
+        refit_full: bool = False,
         seed: int = 31,
     ) -> None:
         self.n_ens = n_ens
@@ -112,6 +113,7 @@ class JaxMLPRegressor(PointModel):
         self.wd = wd
         self.x_noise = x_noise
         self.val_frac = val_frac
+        self.refit_full = refit_full
         self.seed = seed
         self.x_mu_: np.ndarray | None = None
         self.x_sd_: np.ndarray | None = None
@@ -142,6 +144,7 @@ class JaxMLPRegressor(PointModel):
         cut = max(1, int(len(ytr_s) * (1.0 - self.val_frac)))
         Xf, yf, wf = jnp.asarray(Xtr_s[:cut]), jnp.asarray(ytr_s[:cut]), jnp.asarray(wtr_f[:cut])
         Xv, yv = jnp.asarray(Xtr_s[cut:]), jnp.asarray(ytr_s[cut:])
+        Xfull, yfull, wfull = jnp.asarray(Xtr_s), jnp.asarray(ytr_s), jnp.asarray(wtr_f)
         step_fn, val_fn = self._fns()
 
         self.params_list_ = []
@@ -150,7 +153,7 @@ class JaxMLPRegressor(PointModel):
             ki, kt = jax.random.split(key, 2)
             params = _init_mlp(ki, Xa.shape[1], self.hid)
             m, v = adamw_init(params)
-            best_vl, best_p = 1e9, params
+            best_vl, best_step, best_p = 1e9, self.n_steps, params
             for s in range(1, self.n_steps + 1):
                 kt, sk = jax.random.split(kt)
                 lr_s = float(self.lr * (0.1 + 0.9 * 0.5 * (1.0 + np.cos(np.pi * s / self.n_steps))))
@@ -160,7 +163,20 @@ class JaxMLPRegressor(PointModel):
                 if s % 50 == 0 or s == self.n_steps:
                     vl = float(val_fn(params, yv, Xv))
                     if vl < best_vl:
-                        best_vl, best_p = vl, params
+                        best_vl, best_step, best_p = vl, s, params
+
+            if self.refit_full:
+                ki2, kt2 = jax.random.split(jax.random.PRNGKey(self.seed * 100 + ei * 17), 2)
+                params_f = _init_mlp(ki2, Xa.shape[1], self.hid)
+                mf, vf = adamw_init(params_f)
+                for s in range(1, best_step + 1):
+                    kt2, sk = jax.random.split(kt2)
+                    lr_s = float(self.lr * (0.1 + 0.9 * 0.5 * (1.0 + np.cos(np.pi * s / self.n_steps))))
+                    bs = min(256, int(Xfull.shape[0]))
+                    bi = jax.random.randint(sk, (bs,), 0, Xfull.shape[0])
+                    params_f, mf, vf, _ = step_fn(params_f, mf, vf, yfull[bi], Xfull[bi], wfull[bi], sk, s, lr_s)
+                best_p = params_f
+
             self.params_list_.append({k: np.asarray(val) for k, val in best_p.items()})
         return self
 
