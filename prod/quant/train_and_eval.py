@@ -17,9 +17,9 @@ import numpy as np
 import polars as pl
 
 from prod.quant.backtest import run_backtest
-from prod.quant.composite import DeltaDAMConfig
+from prod.quant.models import DeltaDAMConfig
 from prod.quant.features import build_feature_table
-from prod.quant.strategy import MorningPulseConfig, MorningPulseStrategy
+from prod.quant.execution_strategy import MorningPulseConfig, MorningPulseStrategy
 from prod.quant.validation import newey_west_dm, score_distribution
 from prod.quant.walkforward import fit_production_model, run_stage1_oof, run_stage2_oof
 from prod.tech.config import IEX_DIR, MCX_CACHE_DIR, MODEL_ARTIFACT_DIR, PSP_DIR, TICK_DIR, WEATHER_DIR
@@ -52,25 +52,26 @@ def main() -> int:
 
     wf = run_stage2_oof(s1, cfg, freq=args.freq)
 
+    S_mix = np.concatenate([wf["S_raw"], wf["S_rg"]], axis=1)
     print(f"\n=== PROPER SCORING & CALIBRATION ({args.freq}, n={len(wf['y_true'])}) ===")
-    s_raw, v_raw = score_distribution("DeltaDAM_RawCFM (primary)", wf["S_raw"], wf["y_true"], wf["y_cal"], wf["dates"])
+    s_raw, v_raw = score_distribution("DeltaDAM_RawCFM", wf["S_raw"], wf["y_true"], wf["y_cal"], wf["dates"])
     s_rg, v_rg = score_distribution("DeltaDAM_RankGaussCFM", wf["S_rg"], wf["y_true"], wf["y_cal"], wf["dates"])
-    for row in (s_raw, s_rg):
+    s_mix, _ = score_distribution("DeltaDAMCFM (50/50)", S_mix, wf["y_true"], wf["y_cal"], wf["dates"])
+    for row in (s_raw, s_rg, s_mix):
         print(json.dumps(row))
     mu_d, t_d, p_d = newey_west_dm(v_raw["crps"] - v_rg["crps"], lag=5)
     print(f"Diebold-Mariano CRPS (Raw - RankGauss): diff={mu_d:+.4f}, t={t_d:+.2f}, p={p_d:.4f}")
 
-    S_raw = wf["S_raw"]
     pred_df = pl.DataFrame({
         "date": wf["dates"],
-        "mu": S_raw.mean(axis=1),
-        "sd": S_raw.std(axis=1),
-        "p_win": np.maximum((S_raw > 0.0).mean(axis=1), 1.0 - (S_raw > 0.0).mean(axis=1)),
+        "mu": S_mix.mean(axis=1),
+        "sd": S_mix.std(axis=1),
+        "p_win": np.maximum((S_mix > 0.0).mean(axis=1), 1.0 - (S_mix > 0.0).mean(axis=1)),
     })
     mcx_panel = load_mcx_rank1_panel(TICK_DIR)
     ddr_map = compute_monthly_ddr_map(iex["dam_daily"])
 
-    print(f"\n=== MCX ELECDMBL BACKTEST (MorningPulse on DeltaDAM_RawCFM, freq={args.freq}, Expiry->DDR) ===")
+    print(f"\n=== MCX ELECDMBL BACKTEST (MorningPulse on DeltaDAMCFM 50/50, freq={args.freq}, Expiry->DDR) ===")
     for mode, thr, min_mu in [
         ("mu_times_p", 190.0, 0.0),
         ("sqrt_sigma", 11.5, 0.0),

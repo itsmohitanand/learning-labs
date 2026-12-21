@@ -76,10 +76,22 @@
 
       <div class="card">
         <div class="label">Expected ΔDAM (EW 730d)</div>
-        <div class="val" :class="(state.signal?.mu_nov_cutoff || 0) < 0 ? 'neg' : 'pos'">
-          {{ sign(state.signal?.mu_nov_cutoff) }}₹{{ fmt(Math.abs(state.signal?.mu_nov_cutoff)) }}/MWh
+        <div class="val">
+          <span :class="(state.signal?.mu_rs_mwh ?? state.signal?.mu_nov_cutoff ?? 0) < 0 ? 'neg' : 'pos'">
+            {{ sign(state.signal?.mu_rs_mwh ?? state.signal?.mu_nov_cutoff) }}₹{{ fmt(Math.abs(state.signal?.mu_rs_mwh ?? state.signal?.mu_nov_cutoff ?? 0)) }}/MWh
+          </span>
+          <span v-if="state.ddr?.actual_delta_dam !== null && state.ddr?.actual_delta_dam !== undefined"
+                style="font-size:13px; font-weight:600; margin-left:6px;"
+                :class="state.ddr.actual_delta_dam < 0 ? 'neg' : 'pos'">
+            (Actual: {{ sign(state.ddr.actual_delta_dam) }}₹{{ fmt(Math.abs(state.ddr.actual_delta_dam)) }})
+          </span>
         </div>
-        <div class="sub">Nov-cutoff |μ|·P={{ state.signal?.score_nov_cutoff }} ({{ (state.signal?.p_win_nov_cutoff*100).toFixed(1) }}%) · latest={{ state.signal?.score_latest }}</div>
+        <div class="sub">
+          |μ|·P={{ state.signal?.joint_score ?? state.signal?.score_latest }}
+          ({{ (((state.signal?.p_win ?? state.signal?.p_win_latest ?? 0) * 100)).toFixed(1) }}%)
+          <template v-if="state.signal?.score_nov_cutoff"> · Nov-cutoff={{ state.signal.score_nov_cutoff }}</template>
+          <template v-if="state.ddr?.actual_delta_dam === null || state.ddr?.actual_delta_dam === undefined"> · Actual: Pending</template>
+        </div>
       </div>
     </div>
 

@@ -28,7 +28,7 @@ import polars as pl
 from prod.tech.config import DATA_DIR, IEX_DIR, PROD_REPORTS_DIR
 from prod.tech.costs import CONTRACT, exact_leg_fees_rs
 from prod.tech.excom import DhanExCom, _load_dotenv
-from prod.jobs.local.job_sync_inputs_gcs import INPUT_FILES, SYNC_STATUS_PATH, inspect_input_file, sync_all_inputs
+from prod.tech.gcs_sync import INPUT_FILES, SYNC_STATUS_PATH, inspect_input_file, sync_all_inputs
 
 DASHBOARD_DIR = Path(__file__).resolve().parent
 FRONT_SECURITY_ID = "584325"  # ELECDMBL-30Dec2026-FUT
@@ -172,15 +172,15 @@ class StateProvider:
             return json.loads(sig_path.read_text(encoding="utf-8"))
         return {
             "trade_date": today_str,
-            "model": "DeltaDAM_RawCFM_v1 (EW 730d, Holiday_55f)",
+            "model": "DeltaDAMCFM (50/50, EW 730d, Holiday_55f)",
             "mu_nov_cutoff": -178.5,
             "p_win_nov_cutoff": 0.780,
             "score_nov_cutoff": 139.3,
-            "mu_latest": -154.3,
-            "p_win_latest": 0.736,
-            "score_latest": 113.6,
-            "rule": "Monthly v2 (>=65)",
-            "exit_rule": "Hold through tonight; re-check tomorrow 10:00 IST (exit 10:00 if >=65 LONG, keep if >=65 SHORT, else Close(t+1)).",
+            "mu_latest": -152.7,
+            "p_win_latest": 0.751,
+            "score_latest": 114.6,
+            "rule": "MorningPulse (|μ|·P >= 190)",
+            "exit_rule": "Hold through tonight; re-check tomorrow 10:00 IST (exit 10:00 if |μ|·P>=190 disagrees, keep if >=190 agrees, else Close(t+1)).",
         }
 
     def get_state(self) -> dict:

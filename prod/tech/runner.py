@@ -17,10 +17,11 @@ import json
 from pathlib import Path
 
 import numpy as np
+import polars as pl
 
-from prod.quant.composite import DeltaDAMModel
+from prod.quant.models import DeltaDAMModel
 from prod.quant.features import build_feature_table
-from prod.quant.strategy import MorningPulseConfig, MorningPulseStrategy
+from prod.quant.execution_strategy import MorningPulseConfig, MorningPulseStrategy
 from prod.tech.config import IEX_DIR, MODEL_ARTIFACT_DIR, PROD_REPORTS_DIR, PSP_DIR, WEATHER_DIR
 from prod.tech.data_feeds import (
     is_contract_in_delivery_month,
@@ -101,7 +102,7 @@ def run_daily_cycle(
         is_flat=is_flat,
     )
 
-    # Advisory for exit rule v2 when holding an open position
+    # Advisory for default hold/exit rule when holding an open position
     hold_advisory = None
     if open_pos is not None:
         strong_dir = 1 if (joint_score >= strat.config.threshold and mu > 0) else (-1 if (joint_score >= strat.config.threshold and mu < 0) else 0)
@@ -128,7 +129,7 @@ def run_daily_cycle(
         "joint_score": round(joint_score, 1),
         "signal_side": signal.side,
         "signal_reason": signal.reason,
-        "v2_hold_advisory": hold_advisory,
+        "hold_advisory": hold_advisory,
         "dry_run": dry_run,
     }
 
@@ -172,6 +173,95 @@ def run_daily_cycle(
     out = PROD_REPORTS_DIR / f"signal_{trade_date.isoformat()}.json"
     out.write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
+
+
+ADVERSE_SCRATCH_RS_MWH = 10.0
+S1_THRESHOLD_RS_MWH = 300.0
+
+
+def check_adverse_flow(entry_px: float, px_1200: float, side: str) -> dict:
+    """Evaluate 12:00 IST adverse-flow scratch condition."""
+    sgn = 1 if side.upper() == "LONG" else -1
+    move = sgn * (px_1200 - entry_px)
+    scratch = move <= -ADVERSE_SCRATCH_RS_MWH
+    return {
+        "checked_at": dt.datetime.now().isoformat(timespec="seconds"),
+        "side": side.upper(),
+        "entry_px": entry_px,
+        "px_1200": px_1200,
+        "signed_move_rs_mwh": round(move, 2),
+        "threshold_rs_mwh": -ADVERSE_SCRATCH_RS_MWH,
+        "action": "SCRATCH_ALERT" if scratch else "HOLD_TO_CLOSE_T1",
+    }
+
+
+def run_auction_check(
+    date_str: str | None = None,
+    entry_px: float | None = None,
+    px_1200: float | None = None,
+    side: str | None = None,
+) -> dict:
+    """12:00 IST auction-close health check; persists check1200_<date>.json."""
+    d_str = date_str or dt.date.today().isoformat()
+    PROD_REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    if entry_px is not None and px_1200 is not None and side:
+        out = check_adverse_flow(entry_px, px_1200, side)
+    else:
+        sig_path = PROD_REPORTS_DIR / f"signal_{d_str}.json"
+        sig_info = json.loads(sig_path.read_text(encoding="utf-8")) if sig_path.exists() else None
+        out = {
+            "checked_at": dt.datetime.now().isoformat(timespec="seconds"),
+            "date": d_str,
+            "action": "NO_LIVE_QUOTE_PROVIDED",
+            "morning_signal": sig_info,
+        }
+    out_path = PROD_REPORTS_DIR / f"check1200_{d_str}.json"
+    out_path.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    return out
+
+
+def run_dam_refresh(fetch: bool = False) -> tuple[int, dict]:
+    """14:00 IST DAM refresh, blind MorningPulse scoring, and S1 drift check."""
+    today = dt.date.today()
+    if fetch:
+        from prod.tech.data_refresh import refresh_iex
+        refresh_iex(days_back=3)
+
+    dam = pl.read_parquet(IEX_DIR / "dam_daily.parquet").sort("date")
+    if dam.height < 2:
+        return 1, {"error": "Insufficient DAM rows."}
+    d_prev, p_prev = dam["date"][-2], float(dam["mcp_rs_mwh"][-2])
+    d_last, p_last = dam["date"][-1], float(dam["mcp_rs_mwh"][-1])
+    ddam = p_last - p_prev
+
+    sig_path = PROD_REPORTS_DIR / f"signal_{d_prev.isoformat()}.json"
+    score_info = None
+    if sig_path.exists():
+        sig = json.loads(sig_path.read_text(encoding="utf-8"))
+        mu = sig.get("mu_rs_mwh")
+        if mu is not None:
+            score_info = {
+                "forecast_date": d_prev.isoformat(),
+                "pred_mu": mu,
+                "actual_ddam": round(ddam, 1),
+                "error_rs_mwh": round(ddam - float(mu), 1),
+                "dir_correct": (ddam > 0) == (float(mu) > 0),
+            }
+
+    s1_side = "LONG" if ddam >= S1_THRESHOLD_RS_MWH else ("SHORT" if ddam <= -S1_THRESHOLD_RS_MWH else "FLAT")
+    report = {
+        "ran_at": dt.datetime.now().isoformat(timespec="seconds"),
+        "latest_dam_date": d_last.isoformat(),
+        "prev_dam_rs_mwh": round(p_prev, 1),
+        "latest_dam_rs_mwh": round(p_last, 1),
+        "delta_dam_rs_mwh": round(ddam, 1),
+        "morning_pulse_score": score_info,
+        "info_s1_d1_drift_signal": f"{s1_side} (|ΔDAM|={abs(ddam):.0f} vs ₹{S1_THRESHOLD_RS_MWH:.0f})",
+    }
+    PROD_REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    out = PROD_REPORTS_DIR / f"dam1400_{today.isoformat()}.json"
+    out.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return 0, report
 
 
 def main() -> int:

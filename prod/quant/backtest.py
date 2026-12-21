@@ -9,7 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 import polars as pl
 
-from prod.quant.strategy import MorningPulseStrategy
+from prod.quant.execution_strategy import MorningPulseStrategy
 from prod.quant.validation import qtr_label
 from prod.tech.config import CONTRACT
 from prod.tech.costs import exact_leg_fees_rs, exact_rt_fee_rs
@@ -32,67 +32,124 @@ def run_backtest(
     *,
     ddr_map: dict[tuple[int, int], float] | None = None,
 ) -> dict:
-    """Simulate real L1 Bid/Ask execution (`10:00 IST -> Close(t+1)`, same-contract, daily-MTM).
+    """Simulate real L1 Bid/Ask execution (10:00 IST entry + 10:00 IST daily re-check, same-contract, daily-MTM).
 
-    If `ddr_map` is provided, trades whose exit day `d_p1` lands on expiry (no evening close)
-    settle at the exact monthly DDR instead of being silently dropped.
+    Default execution strategy:
+      - Enter at 10:00 IST when flat, inside delivery month, and signal triggers.
+      - At 10:00 IST on subsequent days:
+          * Strong agree  -> extend hold through Close(t+1)
+          * Strong disagree -> exit immediately at 10:00 IST L1 Bid/Ask (no flip)
+          * Otherwise     -> exit at scheduled Close(t+1) (or DDR on expiry)
     """
     mj = mcx_panel.join(
         predictions.select(["date", "mu", "sd", "p_win"]),
         on="date",
-        how="inner",
+        how="left",
     ).sort("date")
 
     trades: list[dict] = []
-    last_exit = dt.date(1900, 1, 1)
+    open_pos: dict | None = None
     lots = strategy.config.lots
     lot_mwh = CONTRACT.lot_mwh * lots
 
+    def _close_trade(pos: dict, exit_date: dt.date, exit_px: float) -> None:
+        rt_fee = exact_rt_fee_rs(
+            pos["entry_px"] if pos["side"] > 0 else exit_px,
+            exit_px if pos["side"] > 0 else pos["entry_px"],
+            lots=lots,
+        )
+        pnl = pos["side"] * (exit_px - pos["entry_px"]) * lot_mwh - rt_fee
+        trades.append({
+            "entry_date": pos["entry_date"],
+            "exit_date": exit_date,
+            "ticker": pos["ticker"],
+            "side": pos["side"],
+            "entry_px": pos["entry_px"],
+            "exit_px": exit_px,
+            "fee_rs": rt_fee,
+            "pnl_rs": pnl,
+            "mu": pos["mu"],
+            "sd": pos["sd"],
+            "p_win": pos["p_win"],
+            "qtr": qtr_label(pos["entry_date"]),
+        })
+
     for r in mj.iter_rows(named=True):
-        if r["d_p1"] is None:
+        d = r["date"]
+        has_pred = r["mu"] is not None and r["sd"] is not None and r["p_win"] is not None
+
+        if open_pos is not None:
+            if r["ticker"] != open_pos["ticker"]:
+                # Contract rolled unexpectedly; force-close on last known close
+                open_pos = None
+                continue
+
+            if d == open_pos["expiry"]:
+                ddr_val = ddr_map.get((d.year, d.month)) if ddr_map is not None else None
+                if ddr_val is not None and np.isfinite(ddr_val):
+                    _close_trade(open_pos, d, float(ddr_val))
+                open_pos = None
+                continue
+
+            exited_1000 = False
+            if has_pred:
+                dec_today = strategy.evaluate_day(
+                    mu=float(r["mu"]),
+                    sd=float(r["sd"]),
+                    p_win=float(r["p_win"]),
+                    in_delivery_month=bool(r["in_deliv"]),
+                    is_flat=True,
+                )
+                if dec_today.side == open_pos["side"] and r["d_p1"] is not None:
+                    open_pos["scheduled_exit"] = r["d_p1"]
+                elif dec_today.side == -open_pos["side"]:
+                    b10, a10 = r["b10"], r["a10"]
+                    if b10 is not None and a10 is not None and np.isfinite(b10) and np.isfinite(a10):
+                        xp = float(b10 if open_pos["side"] > 0 else a10)
+                        _close_trade(open_pos, d, xp)
+                        open_pos = None
+                        exited_1000 = True
+
+            if not exited_1000 and open_pos is not None and d >= open_pos["scheduled_exit"]:
+                cb, ca = r["cb"], r["ca"]
+                if cb is not None and ca is not None and np.isfinite(cb) and np.isfinite(ca):
+                    xp = float(cb if open_pos["side"] > 0 else ca)
+                    _close_trade(open_pos, d, xp)
+                open_pos = None
             continue
-        is_flat = r["date"] > last_exit
+
+        # Flat: evaluate new 10:00 IST entry
+        if not has_pred or r["d_p1"] is None:
+            continue
         dec = strategy.evaluate_day(
             mu=float(r["mu"]),
             sd=float(r["sd"]),
             p_win=float(r["p_win"]),
             in_delivery_month=bool(r["in_deliv"]),
-            is_flat=is_flat,
+            is_flat=True,
         )
         if dec.side == 0:
             continue
         if r["b10"] is None or r["a10"] is None or not (np.isfinite(r["b10"]) and np.isfinite(r["a10"])):
             continue
         ep = float(r["a10"] if dec.side > 0 else r["b10"])
-        if r["p1_cb"] is not None and r["p1_ca"] is not None and np.isfinite(r["p1_cb"]) and np.isfinite(r["p1_ca"]):
-            xp = float(r["p1_cb"] if dec.side > 0 else r["p1_ca"])
-        elif ddr_map is not None and r["d_p1"] == r["expiry"]:
-            ddr_val = ddr_map.get((r["expiry"].year, r["expiry"].month))
-            if ddr_val is None or not np.isfinite(ddr_val):
-                continue
-            xp = float(ddr_val)
-        else:
-            continue
-        rt_fee = exact_rt_fee_rs(ep if dec.side > 0 else xp, xp if dec.side > 0 else ep, lots=lots)
-        pnl = dec.side * (xp - ep) * lot_mwh - rt_fee
-        trades.append({
-            "entry_date": r["date"],
-            "exit_date": r["d_p1"],
+        open_pos = {
+            "entry_date": d,
+            "scheduled_exit": r["d_p1"],
             "ticker": r["ticker"],
+            "expiry": r["expiry"],
             "side": dec.side,
             "entry_px": ep,
-            "exit_px": xp,
-            "fee_rs": rt_fee,
-            "pnl_rs": pnl,
             "mu": float(r["mu"]),
             "sd": float(r["sd"]),
             "p_win": float(r["p_win"]),
-            "qtr": qtr_label(r["date"]),
-        })
-        last_exit = r["d_p1"]
+        }
 
-    # Exact daily MTM across full MCX calendar
+    # Exact daily MTM across full MCX calendar (telescoping intermediate closes)
     trading_dates = sorted(mcx_panel["date"].unique().to_list())
+    tkr_dates_map: dict[str, list[dt.date]] = {}
+    for r in mcx_panel.sort("date").iter_rows(named=True):
+        tkr_dates_map.setdefault(r["ticker"], []).append(r["date"])
     close_mid_map = {
         (r["ticker"], r["date"]): float(r["close_mid"])
         for r in mcx_panel.iter_rows(named=True)
@@ -103,11 +160,23 @@ def run_backtest(
         ed, xd, tkr, side = tr["entry_date"], tr["exit_date"], tr["ticker"], tr["side"]
         e_px, x_px = tr["entry_px"], tr["exit_px"]
         e_fee, x_fee = exact_leg_fees_rs(e_px, x_px, side, lots=lots)
-        mk = close_mid_map.get((tkr, ed), e_px)
-        if not np.isfinite(mk):
-            mk = e_px
-        daily_map[ed] = daily_map.get(ed, 0.0) + side * (mk - e_px) * lot_mwh - e_fee
-        daily_map[xd] = daily_map.get(xd, 0.0) + side * (x_px - mk) * lot_mwh - x_fee
+        if ed == xd:
+            daily_map[ed] = daily_map.get(ed, 0.0) + side * (x_px - e_px) * lot_mwh - e_fee - x_fee
+            continue
+        held_days = [d for d in tkr_dates_map.get(tkr, []) if ed <= d <= xd]
+        if not held_days or held_days[-1] != xd:
+            held_days = [ed, xd]
+        prev_px = e_px
+        for i, d_i in enumerate(held_days):
+            if i == len(held_days) - 1:
+                daily_map[d_i] = daily_map.get(d_i, 0.0) + side * (x_px - prev_px) * lot_mwh - x_fee
+            else:
+                mk = close_mid_map.get((tkr, d_i), prev_px)
+                if not np.isfinite(mk):
+                    mk = prev_px
+                fee_i = e_fee if i == 0 else 0.0
+                daily_map[d_i] = daily_map.get(d_i, 0.0) + side * (mk - prev_px) * lot_mwh - fee_i
+                prev_px = mk
 
     daily_vals = np.array([daily_map.get(d, 0.0) for d in trading_dates], dtype=np.float64)
     cum = np.cumsum(daily_vals)

@@ -1,22 +1,15 @@
-"""Modular ML building blocks reusable across any trading strategy (Polars/NumPy/JAX/XGBoost)."""
+"""Composite models (trained and untrained)."""
 
-from prod.quant.models.base import DistributionModel, PointModel, PredictionDistribution, TargetTransform
-from prod.quant.models.cfm import JaxResidualCFM
-from prod.quant.models.mlp import JaxMLPRegressor
-from prod.quant.models.ridge import JaxEWRidgeModel
-from prod.quant.models.transforms import IdentityTransform, RankGaussTransform, WinsorizeTransform
-from prod.quant.models.xgb import RegularizedXGBModel
+from prod.quant.models.delta_dam import (
+    DeltaDAMConfig,
+    DeltaDAMModel,
+    build_stage2_context,
+    ew_weights,
+)
 
 __all__ = [
-    "PointModel",
-    "DistributionModel",
-    "TargetTransform",
-    "PredictionDistribution",
-    "IdentityTransform",
-    "WinsorizeTransform",
-    "RankGaussTransform",
-    "JaxEWRidgeModel",
-    "RegularizedXGBModel",
-    "JaxMLPRegressor",
-    "JaxResidualCFM",
+    "DeltaDAMConfig",
+    "DeltaDAMModel",
+    "build_stage2_context",
+    "ew_weights",
 ]

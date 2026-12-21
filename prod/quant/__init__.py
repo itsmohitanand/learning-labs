@@ -1,7 +1,7 @@
-"""Quant layer: modular models, DeltaDAMModel, features, validation, MorningPulse strategy & backtest."""
+"""Quant layer: predictors, models, features, validation, execution strategy & backtest."""
 
-from prod.quant.composite import DeltaDAMConfig, DeltaDAMModel
-from prod.quant.strategy import MorningPulseConfig, MorningPulseStrategy, SignalDecision
+from prod.quant.execution_strategy import MorningPulseConfig, MorningPulseStrategy, SignalDecision
+from prod.quant.models import DeltaDAMConfig, DeltaDAMModel
 
 __all__ = [
     "DeltaDAMConfig",

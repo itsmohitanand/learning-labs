@@ -12,7 +12,7 @@ WEATHER_DIR = DATA_DIR / "weather"
 PSP_DIR = DATA_DIR / "fundamentals" / "grid_india_psp"
 MCX_CACHE_DIR = DATA_DIR / "mcx"
 TICK_DIR = REPO_ROOT / "TickData"
-MODEL_ARTIFACT_DIR = DATA_DIR / "models" / "morning_pulse"
+MODEL_ARTIFACT_DIR = REPO_ROOT / "prod_models"
 PROD_REPORTS_DIR = DATA_DIR / "prod_runs"
 
 
