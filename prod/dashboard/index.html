@@ -74,14 +74,20 @@
   <div class="grid-2">
     <div class="card">
       <div class="label">Intraday Price &amp; Entry Level ({{ state.series?.packet_count || 0 }} live ticks)</div>
-      <svg viewBox="0 0 600 180" v-if="chartPath">
-        <line v-if="entryY !== null" x1="0" :y1="entryY" x2="600" :y2="entryY" stroke="#d29922" stroke-dasharray="4 4" stroke-width="1.5" />
+      <svg viewBox="0 0 600 185" v-if="chartPath">
+        <g v-for="t in yTicks" :key="t.label">
+          <line x1="56" :y1="t.y" x2="592" :y2="t.y" stroke="#21262d" stroke-width="1" />
+          <text x="50" :y="t.y + 4" text-anchor="end" fill="#8b949e" font-size="10">₹{{ t.label }}</text>
+        </g>
+        <line v-if="entryY !== null" x1="56" :y1="entryY" x2="592" :y2="entryY" stroke="#d29922" stroke-dasharray="4 4" stroke-width="1.5" />
+        <text v-if="entryY !== null" x="590" :y="entryY - 4" text-anchor="end" fill="#d29922" font-size="10">Entry ₹{{ fmt(state.position?.entry_px) }}</text>
         <path :d="chartPath" fill="none" stroke="#58a6ff" stroke-width="2" />
-        <text x="6" y="14" fill="#8b949e" font-size="11">₹{{ fmt(chartBounds?.hi) }}</text>
-        <text x="6" y="174" fill="#8b949e" font-size="11">₹{{ fmt(chartBounds?.lo) }}</text>
+        <text x="56" y="178" fill="#8b949e" font-size="10">{{ chartBounds?.t0 }}</text>
+        <text x="324" y="178" text-anchor="middle" fill="#8b949e" font-size="10">{{ chartBounds?.tMid }}</text>
+        <text x="592" y="178" text-anchor="end" fill="#8b949e" font-size="10">{{ chartBounds?.t1 }}</text>
       </svg>
       <div class="sub" v-else>{{ loaded ? 'Waiting for >= 2 live ticks...' : 'Loading live feed...' }}</div>
-      <div class="sub" v-if="state.series?.last_recv">Last tick: {{ state.series.last_recv }} · Gold dashed = Entry ₹{{ fmt(state.position?.entry_px) }}</div>
+      <div class="sub" v-if="state.series?.last_recv">Last tick: {{ state.series.last_recv }} · Blue = Live Mid · Gold = Entry</div>
     </div>
 
     <div class="card">
@@ -126,23 +132,38 @@ createApp({
       if (!pts.length) return null;
       const ys = pts.map(p => p.px);
       if (this.state.position?.entry_px) ys.push(this.state.position.entry_px);
-      const lo = Math.min(...ys) - 2, hi = Math.max(...ys) + 2;
-      return { pts, lo, hi };
+      const lo = Math.floor(Math.min(...ys) - 2), hi = Math.ceil(Math.max(...ys) + 2);
+      return {
+        pts, lo, hi,
+        t0: pts[0].ts,
+        tMid: pts[Math.floor(pts.length / 2)].ts,
+        t1: pts[pts.length - 1].ts,
+      };
+    },
+    yTicks() {
+      const b = this.chartBounds;
+      if (!b) return [];
+      const span = Math.max(1, b.hi - b.lo);
+      return [0, 0.25, 0.5, 0.75, 1].map(f => {
+        const val = b.lo + f * span;
+        const y = 156 - f * 140;
+        return { y, label: val.toFixed(0) };
+      });
     },
     chartPath() {
       const b = this.chartBounds;
       if (!b || b.pts.length < 2) return '';
       const span = Math.max(1, b.hi - b.lo);
       return b.pts.map((p, i) => {
-        const x = (i / (b.pts.length - 1)) * 600;
-        const y = 170 - ((p.px - b.lo) / span) * 160;
+        const x = 56 + (i / (b.pts.length - 1)) * 536;
+        const y = 156 - ((p.px - b.lo) / span) * 140;
         return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
       }).join(' ');
     },
     entryY() {
       const b = this.chartBounds, ep = this.state.position?.entry_px;
       if (!b || !ep) return null;
-      return 170 - ((ep - b.lo) / Math.max(1, b.hi - b.lo)) * 160;
+      return 156 - ((ep - b.lo) / Math.max(1, b.hi - b.lo)) * 140;
     }
   },
   methods: {
