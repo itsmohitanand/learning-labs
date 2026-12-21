@@ -2,8 +2,8 @@
 
 Checklist:
   1. Verifies IEX RTM(t, 00:00-09:00 IST) has all 36 blocks cleared (fail-closed!).
-  2. Builds today's 53-feature row via `prod.datasets.builder.build_live_feature_row`.
-  3. Loads `data/models/morning_pulse/latest.pkl` (`DeltaDAMModel` 50/50 mixture).
+  2. Builds today's 55-feature row via `prod.datasets.builder.build_live_feature_row`.
+  3. Loads `prod_models/latest.pkl` (`DeltaDAMCFM` 50/50 mixture).
   4. Evaluates `MorningPulse` (`|μ| · P(win) >= 190`, delivery month Rank 1, flat check).
   5. Writes audit JSON to `data/prod_runs/signal_YYYY-MM-DD.json`.
 

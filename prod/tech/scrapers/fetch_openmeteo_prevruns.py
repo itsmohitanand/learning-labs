@@ -12,17 +12,15 @@ Coverage:
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
-import numpy as np
 import polars as pl
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[3]
 OUT_DIR = ROOT / "data" / "weather" / "open_meteo_archived_forecasts"
 BASE_URL = "https://previous-runs-api.open-meteo.com/v1/forecast"
 

@@ -1,4 +1,4 @@
-"""Exact 53-feature builder for DeltaDAMModel / MorningPulse (Polars only, zero lookahead).
+"""Exact 55-feature builder for DeltaDAMModel / MorningPulse (Polars only, zero lookahead).
 
 Every feature on date `t` is strictly known before 10:00 AM IST on day `t`:
   - Morning RTM(t, 00:00-09:00 IST, block_idx <= 35): cleared ~07:45 IST (2h+ safety buffer).

@@ -1,83 +1,84 @@
 # `prod/` — Production Trading System (`ELECDMBL` / `MorningPulse`)
 
-Clean, modular, **zero-`pandas`** production package (Polars + NumPy + JAX + XGBoost + SciPy) split into **`quant/`** (modeling, validation, strategy, backtest) and **`tech/`** (config, data feeds, exact fees, risk guards, execution, daily runner).
+Clean, modular, **zero-`pandas`** production package (Polars + NumPy + JAX + XGBoost + SciPy) split into **`quant/`** (predictors, models, execution strategy, validation, backtest), **`datasets/`**, **`tech/`** (config, data feeds, exact fees, ExCom, live feed, GCS sync, runner), **`dashboard/`**, **`deploy/`**, and **`jobs/`** (thin CLI entrypoints).
 
 ## Strategy & Model Naming
 - **Winning Strategy:** **`MorningPulse`** (`ELECDMBL_MorningPulse_v1`) — pre-`10:00 IST` Rank 1 delivery-month `ELECDMBL` trade exploiting morning `RTM(t, 00:00–09:00 IST)` surprise + weather forecasts before the `11:30–11:50 IST` DAM auction rush and overnight drift.
-  - Primary 1-parameter rule: enter 1 lot (`50 MWh`) in `sign(μ)` when **`|μ| · P(win) ≥ 190`**, flat, and inside delivery month; exit `Close(t+1)` (or exact DDR if expiry day) on the exact same contract.
-- **Primary Model (`latest.pkl`):** **`DeltaDAM_RawCFM_v1`** (`1 XGB + 10 MLPs + 10 Student-t Residual CFMs = 20 NNs`, `1,280` samples/day, `refit_full=False`).
-  - Also evaluated side-by-side in `walkforward.py`: **`DeltaDAM_RankGaussCFM_v1`** (`RankGaussTransform` $\Phi^{-1}(F_{\text{tr}}(y)) \cdot \sigma_{\text{tr}}$). **`Raw` wins** on `CRPS` (`₹226.6` vs `₹228.4`), `R²` (`+0.671` vs `+0.665`), `2026 res_R²` (`+0.438` vs `+0.435`), and `PIT` uniformity (`p=0.500` vs `0.279`).
-  - *Why `RankGaussTransform` vs uniform `Quantile[1..1000]`?* Uniform `[1..1000]` squashes tail spacing (`R²` drops to `+0.598`, `CRPS` worsens to `₹247.9`); Rank-Gauss stretches ranks through $\Phi^{-1}$ to preserve smooth Gaussian tails while bounding extreme outliers.
+  - Default execution rule: enter 1 lot (`50 MWh`) at `10:00 IST` in `sign(μ)` when **`|μ| · P(win) ≥ 190`**, flat, and inside delivery month; re-check at `10:00 IST` each morning (extend hold if `|μ| · P ≥ 190` agrees, exit at `10:00` if it disagrees, else exit `Close(t+1)` or DDR on expiry).
+  - Quarterly walk-forward (`n = 73` trades, real L1 Bid/Ask, exact fees): **`+₹3,34,496`**, `Daily Sharpe = 3.54`, `WR = 65.8%`, `PF = 4.09`, `MaxDD = -₹24,202`, `6/6` positive quarters.
+- **Primary Model (`prod_models/latest.pkl`):** **`DeltaDAMCFM`** — 50/50 Mixture (`Raw` + `RankGaussTransform`, `2,560` pooled samples/day, `EW 730d`, `Holiday_55f`, `refit_full=False`):
+  - Stage 1: `RegularizedXGBModel` + 10-seed `JaxMLPRegressor`
+  - Stage 2B: 10-seed `JaxResidualCFM` (Student-$t$ `df=5` base noise, `16` Heun ODE steps) conditioned on `z_t = [y_xgb, y_nn, |y_xgb - y_nn|, vol14_ddam, d15_cap_frac]`.
+  - Proper scoring (`n = 1,085` OOF days): `R² = 0.702`, `res_R² = 0.408`, `CRPS = 216.1`, `NLL = 7.378`, `50/80% cov = 49.8% / 82.3%`, `PIT KS = 0.030 (p = 0.274)`.
 
 ## Package Layout
 ```text
 prod/
+├── dashboard/                 # Vue 3 Light/Dark live PnL, DDR, Posterior & GCS Data UI
+│   ├── index.html
+│   └── server.py              # Thread-safe StateProvider + BasicAuth HTTP server
 ├── datasets/                  # Dataset construction, validation & atomic parquet caching
 │   └── builder.py             # build_and_save_training_dataset, build_live_feature_row, build_and_save_mcx_panel
-├── jobs/
+├── deploy/                    # Hetzner systemd units, Caddyfile & setup_hetzner.sh
+│   ├── mcx-data-refresh.timer # 07:50, 14:05, 15:10, 23:45 IST (02:20, 08:35, 09:40, 18:15 UTC)
+│   └── ...
+├── jobs/                      # Thin CLI entrypoints only (all logic lives in modules)
 │   ├── crontab.example        # Mon-Fri 10:00/12:00/14:00 IST + quarterly offline retrain
-│   ├── training/              # Offline/quarterly data download, dataset build & model training
-│   │   ├── download_training_data.py
-│   │   ├── build_training_dataset.py
-│   │   └── train_model.py
-│   └── local/                 # Small fast daily scheduled jobs (IST)
-│       ├── job_1000_morning_entry.py   # 10:00 IST: MorningPulse signal + RiskGuard + execution
-│       ├── job_1200_auction_check.py   # 12:00 IST: auction-close >₹10/MWh adverse-flow scratch check
-│       └── job_1400_dam_refresh.py     # 14:00 IST: refresh DAM, score blind forecast, info S1 drift
+│   ├── training/              # download_training_data.py, build_training_dataset.py, train_model.py
+│   └── local/                 # job_1000_morning_entry, job_1200_auction_check, job_1400_dam_refresh,
+│                              # job_dhan_token_refresh, job_live_mcx_feed, job_refresh_all_data, job_sync_inputs_gcs
 ├── quant/
-│   ├── models/                # Reusable building blocks for ANY strategy
-│   │   ├── base.py            # PointModel, DistributionModel, TargetTransform, PredictionDistribution
-│   │   ├── transforms.py      # IdentityTransform, WinsorizeTransform, RankGaussTransform
-│   │   ├── ridge.py           # JaxEWRidgeModel
-│   │   ├── xgb.py             # RegularizedXGBModel
-│   │   ├── mlp.py             # JaxMLPRegressor (LayerNorm + SiLU + skip, N-seed ensemble)
-│   │   └── cfm.py             # JaxResidualCFM (Student-t / Gaussian base noise, Heun ODE)
-│   ├── features.py            # Exact 53-feature builder (strictly <= 09:00 IST, fail-closed live check)
-│   ├── composite.py           # DeltaDAMModel (composes Stage 1 + Stage 2B branches, save/load)
-│   ├── walkforward.py         # Separate calendar-aligned walk-forward (weekly / monthly / quarterly)
+│   ├── predictors/            # Reusable architectures & transforms (base, xgb, mlp, ridge, cfm, transforms)
+│   ├── models/                # Composite models (delta_dam.py -> DeltaDAMModel, DeltaDAMConfig)
+│   ├── execution_strategy/    # Execution strategies (morning_pulse.py -> MorningPulseStrategy)
+│   ├── features.py            # Exact 55-feature builder (strictly <= 09:00 IST, fail-closed live check)
+│   ├── walkforward.py         # Calendar-aligned walk-forward (weekly / monthly / quarterly)
 │   ├── validation.py          # Proper scoring (CRPS, NLL, Brier, PIT KS, DM HAC) + Mon-Fri metrics
-│   ├── strategy.py            # MorningPulseConfig & MorningPulseStrategy
 │   ├── backtest.py            # Real L1 Bid/Ask MCX backtester, exact fees, daily-MTM, Expiry->DDR
-│   └── train_and_eval.py      # Simple end-to-end CLI: walk-forward train, validate, backtest & save
+│   └── train_and_eval.py      # End-to-end walk-forward train, validate, backtest & save to prod_models/
 └── tech/
-    ├── config.py              # Paths, ELECDMBL contract specs, fee schedule, risk limits
+    ├── config.py              # Paths (MODEL_ARTIFACT_DIR -> prod_models/), ELECDMBL specs, fees, limits
     ├── costs.py               # Exact statutory + brokerage fee calculator (single source of truth)
     ├── data_feeds.py          # IEX / PSP-weighted weather / MCX L1 loaders + readiness checks
+    ├── data_refresh.py        # Incremental & historical IEX + Open-Meteo refresh
+    ├── dhan_token.py          # Rolling 24h DhanHQ access token renewal
+    ├── excom.py               # Fail-closed DhanHQ order/quote wrapper + audit log
     ├── execution.py           # OrderIntent, Fill, PositionLedger, RiskGuard, Paper & Broker adapters
-    └── runner.py              # Daily live/paper cycle (weekday/RTM/weather fail-closed + v2 advisory)
+    ├── gcs_sync.py            # Raw model inputs & orders -> GCS archive
+    ├── live_feed.py           # Real-time DhanHQ MarketFeed -> NDJSONL -> Parquet + GCS
+    ├── runner.py              # Daily 10:00/12:00/14:00 orchestration
+    └── scrapers/              # fetch_iex_dam.py, fetch_iex_segments.py, fetch_openmeteo_prevruns.py
 ```
 
 ## What to Run in Prod
 
-### 1. Offline Training Pipeline (Quarterly or Weekly Retrain)
+### 1. Offline Training Pipeline (Quarterly or Monthly Retrain)
 ```bash
 # Step 1: Refresh IEX (DAM/RTM/GDAM) & Open-Meteo previous-runs forecasts
 uv run python -m prod.jobs.training.download_training_data --only all
 
-# Step 2: Build & validate cached 53-feature training parquet (+ MCX Rank 1 panel)
+# Step 2: Build & validate cached 55-feature training parquet (+ MCX Rank 1 panel)
 uv run python -m prod.jobs.training.build_training_dataset --with-mcx
 
-# Step 3: Walk-forward train, validate, backtest & save data/models/morning_pulse/latest.pkl
-#   --freq: quarterly (default), monthly, or weekly (ISO calendar weeks Mon->Sun)
-#   Note: refit_full=False (early-stopped 85/15 checkpoint avoids overfitting recent regime)
+# Step 3: Walk-forward train, validate, backtest & save prod_models/latest.pkl
 uv run python -m prod.jobs.training.train_model --freq quarterly --save-model
 ```
 
 ### 2. Daily Local Jobs (Mon–Fri, IST — see `prod/jobs/crontab.example`)
 ```bash
 # 10:00 IST — MorningPulse entry signal (pass live Rank 1 ticker; auto-checks delivery month & open position)
-uv run python -m prod.jobs.local.job_1000_morning_entry --ticker ELECDMBL30DEC26FUT --dry-run
+uv run python -m prod.jobs.local.job_1000_morning_entry --ticker ELECDMBL-30Dec2026-FUT --dry-run
 
 # 12:00 IST — Optional auction-close adverse-flow check (> ₹10/MWh against position)
 uv run python -m prod.jobs.local.job_1200_auction_check
 
-# 14:00 IST — Refresh printed DAM/RTM/GDAM, score yesterday's blind forecast, log info S1 drift
+# 14:00 / 15:10 IST — Refresh printed DAM/RTM/GDAM, score yesterday's blind forecast, log info S1 drift
 uv run python -m prod.jobs.local.job_1400_dam_refresh --fetch
 ```
 
-## Reusing Individual Models in Another Strategy
+## Reusing Individual Predictors in Another Strategy
 ```python
-from prod.quant.models import RegularizedXGBModel, JaxMLPRegressor, JaxResidualCFM, RankGaussTransform
+from prod.quant.predictors import RegularizedXGBModel, JaxMLPRegressor, JaxResidualCFM, RankGaussTransform
 
 tf = RankGaussTransform().fit(y_tr)
 xgb = RegularizedXGBModel().fit(X_tr, tf.forward(y_tr), sample_weight=w)

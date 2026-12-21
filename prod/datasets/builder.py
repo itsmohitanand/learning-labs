@@ -36,7 +36,7 @@ def build_and_save_training_dataset(
     out_path: Path = TRAINING_DATASET_PATH,
     manifest_path: Path = MANIFEST_PATH,
 ) -> dict:
-    """Build & validate the complete 53-feature training dataset and write atomically to parquet."""
+    """Build & validate the complete 55-feature training dataset and write atomically to parquet."""
     iex = load_iex_bundle(iex_dir)
     wx = load_psp_weighted_weather(weather_dir, psp_dir)
     df, feat_cols, cal_cols = build_feature_table(iex, wx, require_target=True)
