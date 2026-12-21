@@ -3,20 +3,26 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MorningPulse — Live PnL &amp; Forecast</title>
+  <title>MorningPulse — Live PnL &amp; Data</title>
   <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
   <style>
-    :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --green:#3fb950; --red:#f85149; --blue:#58a6ff; --amber:#d29922; }
+    :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --green:#3fb950; --red:#f85149; --blue:#58a6ff; --amber:#d29922; --grid:#21262d; --btn:#21262d; }
+    [data-theme="light"] { --bg:#f6f8fa; --card:#ffffff; --border:#d0d7de; --text:#1f2328; --muted:#656d76; --green:#1a7f37; --red:#cf222e; --blue:#0969da; --amber:#9a6700; --grid:#eaeef2; --btn:#f3f4f6; }
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding: 20px; }
+    body { background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding: 20px; transition: background 0.15s, color 0.15s; }
     .wrap { max-width: 1180px; margin: 0 auto; }
-    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border-bottom: 1px solid var(--border); padding-bottom: 12px; gap: 12px; flex-wrap: wrap; }
     h1 { font-size: 18px; font-weight: 600; }
-    .pill { display: inline-block; padding: 2px 9px; border-radius: 12px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); }
+    .nav { display: flex; align-items: center; gap: 8px; }
+    button { background: var(--btn); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    button.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .pill { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); }
     .pos { color: var(--green); } .neg { color: var(--red); } .warn { color: var(--amber); } .muted { color: var(--muted); }
     .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
     .grid-2 { display: grid; grid-template-columns: 1.5fr 1fr; gap: 12px; margin-bottom: 14px; }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+    .grid .card, .grid-2 .card { margin-bottom: 0; }
     .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 4px; }
     .val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
     .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
@@ -24,6 +30,8 @@
     th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
     th { color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase; }
     svg { width: 100%; height: 190px; display: block; margin-top: 8px; }
+    .bar-bg { width: 100%; height: 8px; background: var(--grid); border-radius: 4px; overflow: hidden; margin: 8px 0; }
+    .bar-fill { height: 100%; background: var(--blue); transition: width 0.3s; }
     @media (max-width: 900px) { .grid, .grid-2 { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -31,124 +39,166 @@
 <div id="app" class="wrap">
   <header>
     <div>
-      <h1>ELECDMBL MorningPulse — Live PnL</h1>
+      <h1>ELECDMBL MorningPulse</h1>
       <span class="muted">{{ state.position?.symbol }} · Updated {{ state.server_time }}</span>
     </div>
-    <div>
+    <div class="nav">
+      <button :class="{ active: tab === 'trading' }" @click="tab = 'trading'">Trading</button>
+      <button :class="{ active: tab === 'data' }" @click="tab = 'data'">Data</button>
+      <button @click="toggleTheme">{{ theme === 'dark' ? '☀ Light' : '🌙 Dark' }}</button>
       <span class="pill" :class="state.dhan_ok ? 'pos' : 'neg'">{{ state.dhan_ok ? 'DhanHQ LIVE' : 'DhanHQ ERR' }}</span>
     </div>
   </header>
 
-  <div class="grid" v-if="state.position">
-    <div class="card">
-      <div class="label">Position ({{ state.position.product }})</div>
-      <div class="val" :class="state.position.side === 'SHORT' ? 'neg' : (state.position.side === 'LONG' ? 'pos' : 'muted')">
-        {{ state.position.side }} {{ state.position.lots }} Lot
+  <template v-if="tab === 'trading'">
+    <div class="grid" v-if="state.position">
+      <div class="card">
+        <div class="label">Position ({{ state.position.product }})</div>
+        <div class="val" :class="state.position.side === 'SHORT' ? 'neg' : (state.position.side === 'LONG' ? 'pos' : 'muted')">
+          {{ state.position.side }} {{ state.position.lots }} Lot
+        </div>
+        <div class="sub">Entry: ₹{{ fmt(state.position.entry_px) }} · Mark: ₹{{ fmt(state.position.mark_px) }}</div>
       </div>
-      <div class="sub">Entry: ₹{{ fmt(state.position.entry_px) }} · Mark: ₹{{ fmt(state.position.mark_px) }}</div>
-    </div>
 
-    <div class="card">
-      <div class="label">Net Live PnL (After Fees)</div>
-      <div class="val" :class="state.position.net_rs >= 0 ? 'pos' : 'neg'">
-        {{ sign(state.position.net_rs) }}₹{{ fmt(Math.abs(state.position.net_rs)) }}
+      <div class="card">
+        <div class="label">Net Live PnL (After Fees)</div>
+        <div class="val" :class="state.position.net_rs >= 0 ? 'pos' : 'neg'">
+          {{ sign(state.position.net_rs) }}₹{{ fmt(Math.abs(state.position.net_rs)) }}
+        </div>
+        <div class="sub">Gross: {{ sign(state.position.gross_rs) }}₹{{ fmt(Math.abs(state.position.gross_rs)) }} ({{ sign(state.position.pts_mwh) }}₹{{ fmt(Math.abs(state.position.pts_mwh)) }}/MWh) · Est Fee: ₹{{ fmt(state.position.est_fee_rs) }}</div>
       </div>
-      <div class="sub">Gross: {{ sign(state.position.gross_rs) }}₹{{ fmt(Math.abs(state.position.gross_rs)) }} ({{ sign(state.position.pts_mwh) }}₹{{ fmt(Math.abs(state.position.pts_mwh)) }}/MWh) · Est Fee: ₹{{ fmt(state.position.est_fee_rs) }}</div>
-    </div>
 
-    <div class="card">
-      <div class="label">Live Quote (MCX)</div>
-      <div class="val">₹{{ fmt(state.quote?.ltp) }}</div>
-      <div class="sub">Bid ₹{{ fmt(state.quote?.bid) }} / Ask ₹{{ fmt(state.quote?.ask) }} (Spd ₹{{ fmt(state.quote?.spread) }}) · OI {{ state.quote?.oi }} · Vol {{ state.quote?.volume }}</div>
-    </div>
-
-    <div class="card">
-      <div class="label">Expected ΔDAM (EW 730d)</div>
-      <div class="val" :class="(state.signal?.mu_nov_cutoff || 0) < 0 ? 'neg' : 'pos'">
-        {{ sign(state.signal?.mu_nov_cutoff) }}₹{{ fmt(Math.abs(state.signal?.mu_nov_cutoff)) }}/MWh
+      <div class="card">
+        <div class="label">Live Quote (MCX)</div>
+        <div class="val">₹{{ fmt(state.quote?.ltp) }}</div>
+        <div class="sub">Bid ₹{{ fmt(state.quote?.bid) }} / Ask ₹{{ fmt(state.quote?.ask) }} (Spd ₹{{ fmt(state.quote?.spread) }}) · OI {{ state.quote?.oi }} · Vol {{ state.quote?.volume }}</div>
       </div>
-      <div class="sub">Nov-cutoff |μ|·P={{ state.signal?.score_nov_cutoff }} ({{ (state.signal?.p_win_nov_cutoff*100).toFixed(1) }}%) · latest={{ state.signal?.score_latest }}</div>
-    </div>
-  </div>
 
-  <div class="grid-2">
-    <div class="card">
-      <div class="label">Intraday Price &amp; Entry Level ({{ state.series?.packet_count || 0 }} live ticks)</div>
-      <svg viewBox="0 0 600 185" v-if="chartPath">
-        <g v-for="t in yTicks" :key="t.label">
-          <line x1="56" :y1="t.y" x2="592" :y2="t.y" stroke="#21262d" stroke-width="1" />
-          <text x="50" :y="t.y + 4" text-anchor="end" fill="#8b949e" font-size="10">₹{{ t.label }}</text>
-        </g>
-        <line v-if="entryY !== null" x1="56" :y1="entryY" x2="592" :y2="entryY" stroke="#d29922" stroke-dasharray="4 4" stroke-width="1.5" />
-        <text v-if="entryY !== null" x="590" :y="entryY - 4" text-anchor="end" fill="#d29922" font-size="10">Entry ₹{{ fmt(state.position?.entry_px) }}</text>
-        <path :d="chartPath" fill="none" stroke="#58a6ff" stroke-width="2" />
-        <text x="56" y="178" fill="#8b949e" font-size="10">{{ chartBounds?.t0 }}</text>
-        <text x="324" y="178" text-anchor="middle" fill="#8b949e" font-size="10">{{ chartBounds?.tMid }}</text>
-        <text x="592" y="178" text-anchor="end" fill="#8b949e" font-size="10">{{ chartBounds?.t1 }}</text>
-      </svg>
-      <div class="sub" v-else>{{ loaded ? 'Waiting for >= 2 live ticks...' : 'Loading live feed...' }}</div>
-      <div class="sub" v-if="state.series?.last_recv">Last tick: {{ state.series.last_recv }} · Blue = Live Mid · Gold = Entry</div>
+      <div class="card">
+        <div class="label">Expected ΔDAM (EW 730d)</div>
+        <div class="val" :class="(state.signal?.mu_nov_cutoff || 0) < 0 ? 'neg' : 'pos'">
+          {{ sign(state.signal?.mu_nov_cutoff) }}₹{{ fmt(Math.abs(state.signal?.mu_nov_cutoff)) }}/MWh
+        </div>
+        <div class="sub">Nov-cutoff |μ|·P={{ state.signal?.score_nov_cutoff }} ({{ (state.signal?.p_win_nov_cutoff*100).toFixed(1) }}%) · latest={{ state.signal?.score_latest }}</div>
+      </div>
     </div>
 
+    <div class="grid-2">
+      <div class="card">
+        <div class="label">Intraday Price &amp; Entry Level ({{ state.series?.packet_count || 0 }} live ticks)</div>
+        <svg viewBox="0 0 600 185" v-if="chartPath">
+          <g v-for="t in yTicks" :key="t.label">
+            <line x1="56" :y1="t.y" x2="592" :y2="t.y" stroke="var(--grid)" stroke-width="1" />
+            <text x="50" :y="t.y + 4" text-anchor="end" fill="var(--muted)" font-size="10">₹{{ t.label }}</text>
+          </g>
+          <line v-if="entryY !== null" x1="56" :y1="entryY" x2="592" :y2="entryY" stroke="var(--amber)" stroke-dasharray="4 4" stroke-width="1.5" />
+          <text v-if="entryY !== null" x="590" :y="entryY - 4" text-anchor="end" fill="var(--amber)" font-size="10">Entry ₹{{ fmt(state.position?.entry_px) }}</text>
+          <path :d="chartPath" fill="none" stroke="var(--blue)" stroke-width="2" />
+          <text x="56" y="178" fill="var(--muted)" font-size="10">{{ chartBounds?.t0 }}</text>
+          <text x="324" y="178" text-anchor="middle" fill="var(--muted)" font-size="10">{{ chartBounds?.tMid }}</text>
+          <text x="592" y="178" text-anchor="end" fill="var(--muted)" font-size="10">{{ chartBounds?.t1 }}</text>
+        </svg>
+        <div class="sub" v-else>{{ loaded ? 'Waiting for >= 2 live ticks...' : 'Loading live feed...' }}</div>
+        <div class="sub" v-if="state.series?.last_recv">Last tick: {{ state.series.last_recv }} · Blue = Live Mid · Gold = Entry</div>
+      </div>
+
+      <div class="card">
+        <div class="label">Underlying DDR &amp; Exit Plan</div>
+        <table>
+          <tbody>
+            <tr><th>MTD DDR ({{ state.ddr?.days_locked }}d)</th><td>₹{{ fmt(state.ddr?.mtd_ddr) }}/MWh</td></tr>
+            <tr><th>Latest DAM ({{ state.ddr?.latest_dam_date }})</th><td>₹{{ fmt(state.ddr?.latest_dam_mcp) }}/MWh</td></tr>
+            <tr><th>Market Implied Rem 10d</th><td>₹{{ fmt(state.ddr?.implied_rem_dam) }}/MWh</td></tr>
+            <tr><th>Model Exp Next DAM</th><td>₹{{ fmt((state.ddr?.latest_dam_mcp || 0) + (state.signal?.mu_nov_cutoff || 0)) }}/MWh</td></tr>
+            <tr><th>Rule</th><td>{{ state.signal?.rule }}</td></tr>
+          </tbody>
+        </table>
+        <div class="sub" style="margin-top:8px">{{ state.signal?.exit_rule }}</div>
+      </div>
+    </div>
+
     <div class="card">
-      <div class="label">Underlying DDR &amp; Exit Plan</div>
+      <div class="label">Today's MCX Orders ({{ (state.orders || []).length }})</div>
       <table>
+        <thead><tr><th>Order ID</th><th>Time</th><th>Side</th><th>Qty</th><th>Type</th><th>Price</th><th>Status</th></tr></thead>
         <tbody>
-          <tr><th>MTD DDR ({{ state.ddr?.days_locked }}d)</th><td>₹{{ fmt(state.ddr?.mtd_ddr) }}/MWh</td></tr>
-          <tr><th>Latest DAM ({{ state.ddr?.latest_dam_date }})</th><td>₹{{ fmt(state.ddr?.latest_dam_mcp) }}/MWh</td></tr>
-          <tr><th>Market Implied Rem 10d</th><td>₹{{ fmt(state.ddr?.implied_rem_dam) }}/MWh</td></tr>
-          <tr><th>Model Exp Next DAM</th><td>₹{{ fmt((state.ddr?.latest_dam_mcp || 0) + (state.signal?.mu_nov_cutoff || 0)) }}/MWh</td></tr>
-          <tr><th>Rule</th><td>{{ state.signal?.rule }}</td></tr>
+          <tr v-for="o in (state.orders || [])" :key="o.orderId">
+            <td>{{ o.orderId }}</td><td>{{ o.updateTime || o.createTime }}</td>
+            <td :class="o.transactionType === 'SELL' ? 'neg' : 'pos'">{{ o.transactionType }}</td>
+            <td>{{ o.quantity }}</td><td>{{ o.orderType }} / {{ o.productType }}</td>
+            <td>₹{{ o.tradedPrice || o.price }}</td><td>{{ o.orderStatus }}</td>
+          </tr>
+          <tr v-if="!(state.orders || []).length"><td colspan="7" class="muted">No orders today.</td></tr>
         </tbody>
       </table>
-      <div class="sub" style="margin-top:8px">{{ state.signal?.exit_rule }}</div>
     </div>
-  </div>
+  </template>
 
-  <div class="card">
-    <div class="label">Today's MCX Orders ({{ (state.orders || []).length }})</div>
-    <table>
-      <thead><tr><th>Order ID</th><th>Time</th><th>Side</th><th>Qty</th><th>Type</th><th>Price</th><th>Status</th></tr></thead>
-      <tbody>
-        <tr v-for="o in (state.orders || [])" :key="o.orderId">
-          <td>{{ o.orderId }}</td><td>{{ o.updateTime || o.createTime }}</td>
-          <td :class="o.transactionType === 'SELL' ? 'neg' : 'pos'">{{ o.transactionType }}</td>
-          <td>{{ o.quantity }}</td><td>{{ o.orderType }} / {{ o.productType }}</td>
-          <td>₹{{ o.tradedPrice || o.price }}</td><td>{{ o.orderStatus }}</td>
-        </tr>
-        <tr v-if="!(state.orders || []).length"><td colspan="7" class="muted">No orders today.</td></tr>
-      </tbody>
-    </table>
-  </div>
+  <template v-if="tab === 'data'">
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
+        <div>
+          <div class="label">Model Raw Inputs → GCS (Compressed, Zero Manipulation)</div>
+          <div class="sub">Status: <strong>{{ sync.current || 'Idle' }}</strong> ({{ sync.done || 0 }} / {{ sync.total || 0 }}) · Updated {{ sync.updated_at || '—' }}</div>
+        </div>
+        <button @click="triggerSync" :disabled="sync.running">{{ sync.running ? 'Syncing...' : 'Sync Raw Inputs to GCS' }}</button>
+      </div>
+      <div class="bar-bg"><div class="bar-fill" :style="{ width: syncPct + '%' }"></div></div>
+      <table>
+        <thead><tr><th>Dataset</th><th>Local Path</th><th>Rows</th><th>Date Range</th><th>Size (MB)</th><th>GCS Status</th></tr></thead>
+        <tbody>
+          <tr v-for="it in (sync.items || [])" :key="it.label">
+            <td>{{ it.label }}</td><td class="muted">{{ it.path }}</td>
+            <td>{{ it.rows?.toLocaleString('en-IN') }}</td><td>{{ it.range }}</td>
+            <td>{{ it.size_mb }}</td>
+            <td :class="it.gcs_status === 'synced' ? 'pos' : 'muted'">{{ it.gcs_status || (it.exists ? 'local only' : 'missing') }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="label">Today's MCX Live Feed (Per-Contract Zstd Parquet → GCS)</div>
+      <table>
+        <thead><tr><th>Contract</th><th>Captured Packets</th><th>Parquet Size (KB)</th></tr></thead>
+        <tbody>
+          <tr v-for="f in (state.data_tab?.mcx_live_files || [])" :key="f.symbol">
+            <td>{{ f.symbol }}</td><td>{{ f.rows?.toLocaleString('en-IN') }}</td><td>{{ f.size_kb }}</td>
+          </tr>
+          <tr v-if="!(state.data_tab?.mcx_live_files || []).length"><td colspan="3" class="muted">No live MCX Parquet files yet today.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </template>
 </div>
 
 <script>
 const { createApp } = Vue;
 createApp({
-  data() { return { state: {}, loaded: false }; },
+  data() {
+    return {
+      state: {},
+      loaded: false,
+      tab: 'trading',
+      theme: localStorage.getItem('mp_theme') || 'dark',
+    };
+  },
   computed: {
+    sync() { return this.state.data_tab?.sync || {}; },
+    syncPct() { return this.sync.total ? Math.round((this.sync.done / this.sync.total) * 100) : 0; },
     chartBounds() {
       const pts = this.state.series?.points || [];
       if (!pts.length) return null;
       const ys = pts.map(p => p.px);
       if (this.state.position?.entry_px) ys.push(this.state.position.entry_px);
       const lo = Math.floor(Math.min(...ys) - 2), hi = Math.ceil(Math.max(...ys) + 2);
-      return {
-        pts, lo, hi,
-        t0: pts[0].ts,
-        tMid: pts[Math.floor(pts.length / 2)].ts,
-        t1: pts[pts.length - 1].ts,
-      };
+      return { pts, lo, hi, t0: pts[0].ts, tMid: pts[Math.floor(pts.length / 2)].ts, t1: pts[pts.length - 1].ts };
     },
     yTicks() {
       const b = this.chartBounds;
       if (!b) return [];
       const span = Math.max(1, b.hi - b.lo);
-      return [0, 0.25, 0.5, 0.75, 1].map(f => {
-        const val = b.lo + f * span;
-        const y = 156 - f * 140;
-        return { y, label: val.toFixed(0) };
-      });
+      return [0, 0.25, 0.5, 0.75, 1].map(f => ({ y: 156 - f * 140, label: (b.lo + f * span).toFixed(0) }));
     },
     chartPath() {
       const b = this.chartBounds;
@@ -167,8 +217,18 @@ createApp({
     }
   },
   methods: {
+    applyTheme() { document.documentElement.setAttribute('data-theme', this.theme); },
+    toggleTheme() {
+      this.theme = this.theme === 'dark' ? 'light' : 'dark';
+      localStorage.setItem('mp_theme', this.theme);
+      this.applyTheme();
+    },
     fmt(v) { return v == null || Number.isNaN(v) ? '—' : Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }); },
     sign(v) { return v > 0 ? '+' : (v < 0 ? '−' : ''); },
+    async triggerSync() {
+      await fetch('/api/sync-inputs', { method: 'POST' });
+      this.refresh();
+    },
     async refresh() {
       try {
         const r = await fetch('/api/state');
@@ -177,7 +237,11 @@ createApp({
       } catch (e) { console.error(e); }
     }
   },
-  mounted() { this.refresh(); setInterval(this.refresh, 2500); }
+  mounted() {
+    this.applyTheme();
+    this.refresh();
+    setInterval(this.refresh, 2500);
+  }
 }).mount('#app');
 </script>
 </body>

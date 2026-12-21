@@ -28,6 +28,7 @@ import polars as pl
 from prod.tech.config import DATA_DIR, IEX_DIR, PROD_REPORTS_DIR
 from prod.tech.costs import CONTRACT, exact_leg_fees_rs
 from prod.tech.excom import DhanExCom, _load_dotenv
+from prod.jobs.local.job_sync_inputs_gcs import INPUT_FILES, SYNC_STATUS_PATH, inspect_input_file, sync_all_inputs
 
 DASHBOARD_DIR = Path(__file__).resolve().parent
 FRONT_SECURITY_ID = "584325"  # ELECDMBL-30Dec2026-FUT
@@ -189,6 +190,7 @@ class StateProvider:
 
         sig = self._signal_info()
         series = self._live_series(entry_px, side, lots)
+        data_tab = self._data_tab_state()
 
         return {
             "server_time": dt.datetime.now().isoformat(timespec="seconds"),
@@ -212,7 +214,33 @@ class StateProvider:
             "ddr": {**ddr, "implied_rem_dam": implied_rem},
             "signal": sig,
             "series": series,
+            "data_tab": data_tab,
         }
+
+    def _data_tab_state(self) -> dict:
+        today_str = dt.date.today().isoformat()
+        live_dir = DATA_DIR / "mcx" / "live_feed" / today_str
+        mcx_files = []
+        if live_dir.exists():
+            for p in sorted(live_dir.glob("*.parquet")):
+                rows = int(pl.scan_parquet(p).select(pl.len()).collect().item())
+                mcx_files.append({"symbol": p.stem, "rows": rows, "size_kb": round(p.stat().st_size / 1024, 1)})
+        sync_status = (
+            json.loads(SYNC_STATUS_PATH.read_text(encoding="utf-8"))
+            if SYNC_STATUS_PATH.exists()
+            else {"running": False, "done": 0, "total": len(INPUT_FILES), "current": "Idle", "items": [inspect_input_file(lbl, p) for lbl, p in INPUT_FILES]}
+        )
+        return {"mcx_live_files": mcx_files, "sync": sync_status}
+
+    def trigger_sync(self) -> bool:
+        if SYNC_STATUS_PATH.exists():
+            try:
+                if json.loads(SYNC_STATUS_PATH.read_text(encoding="utf-8")).get("running"):
+                    return False
+            except Exception:
+                pass
+        threading.Thread(target=sync_all_inputs, daemon=True).start()
+        return True
 
 
 def make_handler(provider: StateProvider, auth_user: str | None = None, auth_pass: str | None = None):
@@ -252,6 +280,22 @@ def make_handler(provider: StateProvider, auth_user: str | None = None, auth_pas
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write((DASHBOARD_DIR / "index.html").read_bytes())
+
+        def do_POST(self) -> None:
+            if not self._authorized():
+                self.send_response(401)
+                self.send_header("WWW-Authenticate", 'Basic realm="MorningPulse"')
+                self.end_headers()
+                return
+            if self.path.startswith("/api/sync-inputs"):
+                started = provider.trigger_sync()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"started": started}).encode("utf-8"))
+                return
+            self.send_response(404)
+            self.end_headers()
 
         def log_message(self, format: str, *args: object) -> None:
             return
