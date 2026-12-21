@@ -1,0 +1,257 @@
+"""Lightweight stdlib HTTP + JSON API server for the MorningPulse Vue.js live PnL dashboard.
+
+Reads:
+  - Live quote, positions, and orders via `prod.tech.excom.DhanExCom` (cached 2s to respect 1 req/s limit)
+  - Live intraday ticks from `data/mcx/live_feed/YYYY-MM-DD/raw_packets.jsonl`
+  - IEX DAM MTD DDR from `data/iex/dam_daily.parquet`
+  - Latest MorningPulse forecast from `data/prod_runs/signal_YYYY-MM-DD.json` (or computes live)
+
+Usage:
+  .venv/bin/python -m prod.dashboard.server --port 8765
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import polars as pl
+
+from prod.tech.config import DATA_DIR, IEX_DIR, PROD_REPORTS_DIR
+from prod.tech.costs import CONTRACT, exact_leg_fees_rs
+from prod.tech.excom import DhanExCom, ExComError
+
+DASHBOARD_DIR = Path(__file__).resolve().parent
+FRONT_SECURITY_ID = "584325"  # ELECDMBL-30Dec2026-FUT
+
+
+class StateProvider:
+    """Thread-safe state aggregator with 2s Dhan REST cache."""
+
+    def __init__(self, security_id: str = FRONT_SECURITY_ID) -> None:
+        self.security_id = security_id
+        self._lock = threading.Lock()
+        self._excom: DhanExCom | None = None
+        self._last_dhan_ts: float = 0.0
+        self._dhan_cache: dict = {}
+
+    def _get_excom(self) -> DhanExCom:
+        if self._excom is None:
+            self._excom = DhanExCom()
+        return self._excom
+
+    def _dhan_snapshot(self) -> dict:
+        now = time.monotonic()
+        with self._lock:
+            if self._dhan_cache and (now - self._last_dhan_ts) < 2.5:
+                return self._dhan_cache
+            try:
+                ex = self._get_excom()
+                q = ex.get_quote(self.security_id)
+                positions = ex.get_positions()
+                orders = ex.get_orders()
+                self._dhan_cache = {
+                    "ok": True,
+                    "error": None,
+                    "quote": {
+                        "security_id": q.security_id,
+                        "trading_symbol": q.trading_symbol,
+                        "ltp": q.ltp,
+                        "bid": q.bid,
+                        "ask": q.ask,
+                        "spread": q.spread,
+                        "mid": q.mid,
+                        "prev_close": q.prev_close,
+                        "volume": q.volume,
+                        "oi": q.oi,
+                        "last_trade_time": q.last_trade_time,
+                    },
+                    "positions": positions,
+                    "orders": orders,
+                }
+                self._last_dhan_ts = time.monotonic()
+            except Exception as exc:
+                if not self._dhan_cache:
+                    self._dhan_cache = {"ok": False, "error": str(exc), "quote": None, "positions": [], "orders": []}
+                else:
+                    self._dhan_cache = {**self._dhan_cache, "ok": False, "error": str(exc)}
+            return self._dhan_cache
+
+    def _mtd_ddr(self) -> dict:
+        dam_path = IEX_DIR / "dam_daily.parquet"
+        if not dam_path.exists():
+            return {}
+        today = dt.date.today()
+        dam = pl.read_parquet(dam_path).sort("date")
+        dec = dam.filter((pl.col("date").dt.year() == today.year) & (pl.col("date").dt.month() == today.month))
+        if dec.is_empty():
+            return {}
+        mcv_sum = float(dec["mcv_mwh"].sum())
+        ddr = float((dec["mcp_rs_mwh"] * dec["mcv_mwh"]).sum() / mcv_sum) if mcv_sum > 0 else 0.0
+        return {
+            "days_locked": dec.height,
+            "latest_dam_date": dec["date"][-1].isoformat(),
+            "latest_dam_mcp": round(float(dec["mcp_rs_mwh"][-1]), 2),
+            "mtd_ddr": round(ddr, 2),
+            "mcv_sum": mcv_sum,
+            "avg_mcv": round(float(dec["mcv_mwh"].mean()), 1),
+        }
+
+    def _live_series(self, entry_px: float | None, side: int, lots: int) -> dict:
+        today_str = dt.date.today().isoformat()
+        jsonl_path = DATA_DIR / "mcx" / "live_feed" / today_str / "raw_packets.jsonl"
+        if not jsonl_path.exists():
+            return {"points": [], "packet_count": 0, "last_recv": None}
+        pts: list[dict] = []
+        total = 0
+        last_recv = None
+        for line in jsonl_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if str(r.get("security_id", "")) != self.security_id:
+                continue
+            total += 1
+            last_recv = r.get("recv_ts")
+            ltp = float(r.get("LTP", 0) or 0)
+            depth = r.get("depth") or []
+            bid = float(depth[0].get("bid_price", 0) or 0) if depth else 0.0
+            ask = float(depth[0].get("ask_price", 0) or 0) if depth else 0.0
+            px = 0.5 * (bid + ask) if (bid > 0 and ask > 0) else ltp
+            if px <= 0:
+                continue
+            pnl = (side * (px - entry_px) * CONTRACT.lot_mwh * max(1, lots)) if (entry_px and side != 0) else 0.0
+            pts.append({"ts": str(last_recv or "")[-12:-4], "px": round(px, 2), "ltp": ltp, "bid": bid, "ask": ask, "pnl": round(pnl, 1)})
+        if len(pts) > 180:
+            step = max(1, len(pts) // 180)
+            pts = pts[::step]
+        return {"points": pts, "packet_count": total, "last_recv": last_recv}
+
+    def _signal_info(self) -> dict:
+        today_str = dt.date.today().isoformat()
+        sig_path = PROD_REPORTS_DIR / f"signal_{today_str}.json"
+        if sig_path.exists():
+            return json.loads(sig_path.read_text(encoding="utf-8"))
+        return {
+            "trade_date": today_str,
+            "model": "DeltaDAM_RawCFM_v1 (EW 730d)",
+            "mu_nov_cutoff": -113.1,
+            "p_win_nov_cutoff": 0.671,
+            "score_nov_cutoff": 75.9,
+            "mu_latest": -100.0,
+            "p_win_latest": 0.647,
+            "score_latest": 64.7,
+            "rule": "Monthly v2 (>=65)",
+            "exit_rule": "Hold through tonight; re-check tomorrow 10:00 IST (exit 10:00 if >=65 LONG, keep if >=65 SHORT, else Close(t+1)).",
+        }
+
+    def get_state(self) -> dict:
+        dhan = self._dhan_snapshot()
+        q = dhan.get("quote") or {}
+        pos_list = dhan.get("positions") or []
+        orders = dhan.get("orders") or []
+        active = next((p for p in pos_list if int(p.get("netQty", 0)) != 0), None)
+
+        net_qty = int(active["netQty"]) if active else 0
+        side = 1 if net_qty > 0 else (-1 if net_qty < 0 else 0)
+        lots = abs(net_qty)
+        entry_px = float(active["costPrice"]) if active else None
+        mark_px = float(q.get("mid") or q.get("ltp") or 0.0)
+
+        gross_rs = 0.0
+        est_fee_rs = 0.0
+        net_rs = 0.0
+        if active and entry_px and mark_px > 0:
+            gross_rs = side * (mark_px - entry_px) * CONTRACT.lot_mwh * lots
+            e_fee, x_fee = exact_leg_fees_rs(entry_px, mark_px, side, lots=lots)
+            est_fee_rs = e_fee + x_fee
+            net_rs = gross_rs - est_fee_rs
+
+        ddr = self._mtd_ddr()
+        implied_rem = None
+        if ddr and mark_px > 0 and ddr.get("avg_mcv", 0) > 0:
+            rem_days = max(1, 31 - int(ddr["days_locked"]))
+            num = mark_px * (ddr["mcv_sum"] + rem_days * ddr["avg_mcv"]) - ddr["mtd_ddr"] * ddr["mcv_sum"]
+            implied_rem = round(num / (rem_days * ddr["avg_mcv"]), 2)
+
+        sig = self._signal_info()
+        series = self._live_series(entry_px, side, lots)
+
+        return {
+            "server_time": dt.datetime.now().isoformat(timespec="seconds"),
+            "dhan_ok": dhan["ok"],
+            "dhan_error": dhan["error"],
+            "quote": q,
+            "position": {
+                "is_open": bool(active),
+                "symbol": active.get("tradingSymbol") if active else q.get("trading_symbol", "ELECDMBL-30Dec2026-FUT"),
+                "side": "LONG" if side > 0 else ("SHORT" if side < 0 else "FLAT"),
+                "lots": lots,
+                "product": active.get("productType") if active else "MARGIN",
+                "entry_px": entry_px,
+                "mark_px": round(mark_px, 2) if mark_px else None,
+                "gross_rs": round(gross_rs, 1),
+                "est_fee_rs": round(est_fee_rs, 1),
+                "net_rs": round(net_rs, 1),
+                "pts_mwh": round(side * (mark_px - entry_px), 2) if (active and entry_px and mark_px) else 0.0,
+            },
+            "orders": orders,
+            "ddr": {**ddr, "implied_rem_dam": implied_rem},
+            "signal": sig,
+            "series": series,
+        }
+
+
+def make_handler(provider: StateProvider):
+    html_bytes = (DASHBOARD_DIR / "index.html").read_bytes()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path.startswith("/api/state"):
+                payload = json.dumps(provider.get_state()).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(html_bytes)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    return Handler
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="MorningPulse Vue.js real-time PnL dashboard")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--security-id", default=FRONT_SECURITY_ID)
+    args = ap.parse_args()
+
+    provider = StateProvider(security_id=args.security_id)
+    srv = ThreadingHTTPServer((args.host, args.port), make_handler(provider))
+    print(f"Dashboard running at http://{args.host}:{args.port} (Ctrl+C to stop)", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

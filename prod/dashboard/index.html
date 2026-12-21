@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MorningPulse — Live PnL &amp; Forecast</title>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <style>
+    :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --green:#3fb950; --red:#f85149; --blue:#58a6ff; --amber:#d29922; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding: 20px; }
+    .wrap { max-width: 1180px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
+    h1 { font-size: 18px; font-weight: 600; }
+    .pill { display: inline-block; padding: 2px 9px; border-radius: 12px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); }
+    .pos { color: var(--green); } .neg { color: var(--red); } .warn { color: var(--amber); } .muted { color: var(--muted); }
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
+    .grid-2 { display: grid; grid-template-columns: 1.5fr 1fr; gap: 12px; margin-bottom: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
+    .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 4px; }
+    .val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+    th { color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase; }
+    svg { width: 100%; height: 190px; display: block; margin-top: 8px; }
+    @media (max-width: 900px) { .grid, .grid-2 { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+<div id="app" class="wrap">
+  <header>
+    <div>
+      <h1>ELECDMBL MorningPulse — Live PnL</h1>
+      <span class="muted">{{ state.position?.symbol }} · Updated {{ state.server_time }}</span>
+    </div>
+    <div>
+      <span class="pill" :class="state.dhan_ok ? 'pos' : 'neg'">{{ state.dhan_ok ? 'DhanHQ LIVE' : 'DhanHQ ERR' }}</span>
+    </div>
+  </header>
+
+  <div class="grid" v-if="state.position">
+    <div class="card">
+      <div class="label">Position ({{ state.position.product }})</div>
+      <div class="val" :class="state.position.side === 'SHORT' ? 'neg' : (state.position.side === 'LONG' ? 'pos' : 'muted')">
+        {{ state.position.side }} {{ state.position.lots }} Lot
+      </div>
+      <div class="sub">Entry: ₹{{ fmt(state.position.entry_px) }} · Mark: ₹{{ fmt(state.position.mark_px) }}</div>
+    </div>
+
+    <div class="card">
+      <div class="label">Net Live PnL (After Fees)</div>
+      <div class="val" :class="state.position.net_rs >= 0 ? 'pos' : 'neg'">
+        {{ sign(state.position.net_rs) }}₹{{ fmt(Math.abs(state.position.net_rs)) }}
+      </div>
+      <div class="sub">Gross: {{ sign(state.position.gross_rs) }}₹{{ fmt(Math.abs(state.position.gross_rs)) }} ({{ sign(state.position.pts_mwh) }}₹{{ fmt(Math.abs(state.position.pts_mwh)) }}/MWh) · Est Fee: ₹{{ fmt(state.position.est_fee_rs) }}</div>
+    </div>
+
+    <div class="card">
+      <div class="label">Live Quote (MCX)</div>
+      <div class="val">₹{{ fmt(state.quote?.ltp) }}</div>
+      <div class="sub">Bid ₹{{ fmt(state.quote?.bid) }} / Ask ₹{{ fmt(state.quote?.ask) }} (Spd ₹{{ fmt(state.quote?.spread) }}) · OI {{ state.quote?.oi }} · Vol {{ state.quote?.volume }}</div>
+    </div>
+
+    <div class="card">
+      <div class="label">Expected ΔDAM (EW 730d)</div>
+      <div class="val" :class="(state.signal?.mu_nov_cutoff || 0) < 0 ? 'neg' : 'pos'">
+        {{ sign(state.signal?.mu_nov_cutoff) }}₹{{ fmt(Math.abs(state.signal?.mu_nov_cutoff)) }}/MWh
+      </div>
+      <div class="sub">Nov-cutoff |μ|·P={{ state.signal?.score_nov_cutoff }} ({{ (state.signal?.p_win_nov_cutoff*100).toFixed(1) }}%) · latest={{ state.signal?.score_latest }}</div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="label">Intraday Price &amp; Entry Level ({{ state.series?.packet_count || 0 }} live ticks)</div>
+      <svg viewBox="0 0 600 180" v-if="chartPath">
+        <line v-if="entryY !== null" x1="0" :y1="entryY" x2="600" :y2="entryY" stroke="#d29922" stroke-dasharray="4 4" stroke-width="1.5" />
+        <path :d="chartPath" fill="none" stroke="#58a6ff" stroke-width="2" />
+      </svg>
+      <div class="sub" v-else>Waiting for live ticks in raw_packets.jsonl...</div>
+      <div class="sub" v-if="state.series?.last_recv">Last tick: {{ state.series.last_recv }} · Gold dashed = Entry ₹{{ fmt(state.position?.entry_px) }}</div>
+    </div>
+
+    <div class="card">
+      <div class="label">Underlying DDR &amp; Exit Plan</div>
+      <table>
+        <tbody>
+          <tr><th>MTD DDR ({{ state.ddr?.days_locked }}d)</th><td>₹{{ fmt(state.ddr?.mtd_ddr) }}/MWh</td></tr>
+          <tr><th>Latest DAM ({{ state.ddr?.latest_dam_date }})</th><td>₹{{ fmt(state.ddr?.latest_dam_mcp) }}/MWh</td></tr>
+          <tr><th>Market Implied Rem 10d</th><td>₹{{ fmt(state.ddr?.implied_rem_dam) }}/MWh</td></tr>
+          <tr><th>Model Exp Next DAM</th><td>₹{{ fmt((state.ddr?.latest_dam_mcp || 0) + (state.signal?.mu_nov_cutoff || 0)) }}/MWh</td></tr>
+          <tr><th>Rule</th><td>{{ state.signal?.rule }}</td></tr>
+        </tbody>
+      </table>
+      <div class="sub" style="margin-top:8px">{{ state.signal?.exit_rule }}</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="label">Today's MCX Orders ({{ (state.orders || []).length }})</div>
+    <table>
+      <thead><tr><th>Order ID</th><th>Time</th><th>Side</th><th>Qty</th><th>Type</th><th>Price</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr v-for="o in (state.orders || [])" :key="o.orderId">
+          <td>{{ o.orderId }}</td><td>{{ o.updateTime || o.createTime }}</td>
+          <td :class="o.transactionType === 'SELL' ? 'neg' : 'pos'">{{ o.transactionType }}</td>
+          <td>{{ o.quantity }}</td><td>{{ o.orderType }} / {{ o.productType }}</td>
+          <td>₹{{ o.tradedPrice || o.price }}</td><td>{{ o.orderStatus }}</td>
+        </tr>
+        <tr v-if="!(state.orders || []).length"><td colspan="7" class="muted">No orders today.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+const { createApp } = Vue;
+createApp({
+  data() { return { state: {} }; },
+  computed: {
+    chartBounds() {
+      const pts = this.state.series?.points || [];
+      if (!pts.length) return null;
+      const ys = pts.map(p => p.px);
+      if (this.state.position?.entry_px) ys.push(this.state.position.entry_px);
+      const lo = Math.min(...ys) - 2, hi = Math.max(...ys) + 2;
+      return { pts, lo, hi };
+    },
+    chartPath() {
+      const b = this.chartBounds;
+      if (!b || b.pts.length < 2) return '';
+      const span = Math.max(1, b.hi - b.lo);
+      return b.pts.map((p, i) => {
+        const x = (i / (b.pts.length - 1)) * 600;
+        const y = 170 - ((p.px - b.lo) / span) * 160;
+        return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+    },
+    entryY() {
+      const b = this.chartBounds, ep = this.state.position?.entry_px;
+      if (!b || !ep) return null;
+      return 170 - ((ep - b.lo) / Math.max(1, b.hi - b.lo)) * 160;
+    }
+  },
+  methods: {
+    fmt(v) { return v == null || Number.isNaN(v) ? '—' : Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }); },
+    sign(v) { return v > 0 ? '+' : (v < 0 ? '−' : ''); },
+    async refresh() {
+      try {
+        const r = await fetch('/api/state');
+        this.state = await r.json();
+      } catch (e) { console.error(e); }
+    }
+  },
+  mounted() { this.refresh(); setInterval(this.refresh, 2500); }
+}).mount('#app');
+</script>
+</body>
+</html>
