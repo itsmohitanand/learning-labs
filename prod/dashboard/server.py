@@ -233,6 +233,27 @@ class StateProvider:
             "data_tab": data_tab,
         }
 
+    def _next_schedule_ist(self) -> dict:
+        now = dt.datetime.now()
+        slots = [(7, 50, "Morning RTM + Weather"), (14, 5, "Official IEX DAM + GDAM"), (23, 45, "EOD Full Archive")]
+        candidates = []
+        for day_off in (0, 1):
+            base_d = now.date() + dt.timedelta(days=day_off)
+            for hh, mm, desc in slots:
+                cand = dt.datetime(base_d.year, base_d.month, base_d.day, hh, mm)
+                if cand > now:
+                    candidates.append((cand, desc))
+        nxt_dt, nxt_desc = candidates[0]
+        mins = int((nxt_dt - now).total_seconds() // 60)
+        h_rem, m_rem = divmod(mins, 60)
+        day_lbl = "Today" if nxt_dt.date() == now.date() else "Tomorrow"
+        return {
+            "next_data_refresh": f"{day_lbl} {nxt_dt.strftime('%H:%M')} IST (in {h_rem}h {m_rem}m) — {nxt_desc}",
+            "schedule_ist": "07:50, 14:05, 23:45 IST (02:20, 08:35, 18:15 UTC)",
+            "mcx_feed_sync": "Every 5 min → gs://learning-labs-mcx-feed/mcx/live_feed/",
+            "orders_bucket": "gs://learning-labs-mcx-feed/orders/",
+        }
+
     def _data_tab_state(self) -> dict:
         today_str = dt.date.today().isoformat()
         live_dir = DATA_DIR / "mcx" / "live_feed" / today_str
@@ -246,7 +267,7 @@ class StateProvider:
             if SYNC_STATUS_PATH.exists()
             else {"running": False, "done": 0, "total": len(INPUT_FILES), "current": "Idle", "items": [inspect_input_file(lbl, p) for lbl, p in INPUT_FILES]}
         )
-        return {"mcx_live_files": mcx_files, "sync": sync_status}
+        return {"mcx_live_files": mcx_files, "sync": sync_status, "schedule": self._next_schedule_ist()}
 
     def trigger_sync(self) -> bool:
         if SYNC_STATUS_PATH.exists():

@@ -20,6 +20,7 @@ import obstore
 import polars as pl
 
 from prod.tech.config import DATA_DIR, IEX_DIR, PROD_REPORTS_DIR, PSP_DIR, WEATHER_DIR
+from prod.tech.excom import AUDIT_LOG_PATH, DhanExCom
 
 SYNC_STATUS_PATH = PROD_REPORTS_DIR / "data_sync_status.json"
 
@@ -60,6 +61,28 @@ def _write_status(payload: dict) -> None:
     tmp = SYNC_STATUS_PATH.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     tmp.replace(SYNC_STATUS_PATH)
+
+
+def sync_orders_to_gcs(bucket: str = "learning-labs-mcx-feed", gcs_prefix: str = "orders") -> dict:
+    """Archive today's live DhanHQ orders, positions, and ExCom audit log to GCS (gzip JSON)."""
+    store = obstore.store.GCSStore(bucket)
+    today_str = dt.date.today().isoformat()
+    ex = DhanExCom()
+    payload = {
+        "synced_at_ist": dt.datetime.now().isoformat(timespec="seconds"),
+        "orders": ex.get_orders(),
+        "positions": ex.get_positions(),
+        "audit_lines": AUDIT_LOG_PATH.read_text(encoding="utf-8").splitlines() if AUDIT_LOG_PATH.exists() else [],
+    }
+    raw_gz = gzip.compress(json.dumps(payload, indent=2).encode("utf-8"))
+    obj_key = f"{gcs_prefix.strip('/')}/{today_str}/orders_positions.json.gz"
+    obstore.put(store, obj_key, raw_gz)
+    return {
+        "gcs_uri": f"gs://{bucket}/{obj_key}",
+        "orders": len(payload["orders"]),
+        "positions": len(payload["positions"]),
+        "synced_at_ist": payload["synced_at_ist"],
+    }
 
 
 def sync_all_inputs(bucket: str = "learning-labs-mcx-feed", gcs_prefix: str = "raw_inputs") -> dict:
@@ -104,6 +127,12 @@ def sync_all_inputs(bucket: str = "learning-labs-mcx-feed", gcs_prefix: str = "r
         status["done"] = done
         status["updated_at"] = dt.datetime.now().isoformat(timespec="seconds")
         _write_status(status)
+
+    try:
+        ord_res = sync_orders_to_gcs(bucket=bucket)
+        status["orders_gcs"] = ord_res
+    except Exception as exc:
+        status["orders_gcs"] = {"error": str(exc)}
 
     status["running"] = False
     status["current"] = "Complete"

@@ -151,6 +151,24 @@
 
   <template v-if="tab === 'data'">
     <div class="card">
+      <div class="label">GCS Sync Schedule &amp; Buckets</div>
+      <table>
+        <tbody>
+          <tr><th>Next Data Refresh</th><td><strong>{{ state.data_tab?.schedule?.next_data_refresh }}</strong></td></tr>
+          <tr><th>Daily Schedule (IST / UTC)</th><td>{{ state.data_tab?.schedule?.schedule_ist }}</td></tr>
+          <tr><th>MCX Live Feed Sync</th><td>{{ state.data_tab?.schedule?.mcx_feed_sync }}</td></tr>
+          <tr>
+            <th>Orders &amp; Positions Bucket</th>
+            <td>
+              <span v-if="sync.orders_gcs?.gcs_uri" class="pos">{{ sync.orders_gcs.gcs_uri }} ({{ sync.orders_gcs.orders }} orders, {{ sync.orders_gcs.positions }} pos · {{ sync.orders_gcs.synced_at_ist }})</span>
+              <span v-else class="muted">{{ state.data_tab?.schedule?.orders_bucket }} (click Sync to archive now)</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
         <div>
           <div class="label">Model Raw Inputs → GCS (Compressed, Zero Manipulation)</div>
