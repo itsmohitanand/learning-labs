@@ -9,6 +9,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import time
 
@@ -82,9 +83,12 @@ def main() -> int:
 
     if args.save_model:
         model = fit_production_model(df, s1, feat_cols, cfg)
+        ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+        ts_pkl = MODEL_ARTIFACT_DIR / f"morning_pulse_{ts}.pkl"
         out_pkl = MODEL_ARTIFACT_DIR / "latest.pkl"
+        model.save(ts_pkl)
         model.save(out_pkl)
-        print(f"\nSaved production model artifact -> {out_pkl}")
+        print(f"\nSaved production model artifact -> {ts_pkl} (and {out_pkl})")
 
     print(f"Done in {time.time()-t0:.1f}s")
     return 0
