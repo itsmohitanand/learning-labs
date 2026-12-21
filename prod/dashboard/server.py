@@ -79,6 +79,8 @@ class StateProvider:
                 }
                 self._last_dhan_ts = time.monotonic()
             except Exception as exc:
+                _load_dotenv(override=True)
+                self._excom = None  # reload fresh DHAN_ACCESS_TOKEN on next call
                 if not self._dhan_cache:
                     self._dhan_cache = {"ok": False, "error": str(exc), "quote": None, "positions": [], "orders": []}
                 else:

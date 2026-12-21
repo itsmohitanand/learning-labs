@@ -73,7 +73,7 @@ class ExComError(RuntimeError):
     """Raised when a safety guard, credential check, or DhanHQ API call fails."""
 
 
-def _load_dotenv(env_path: Path = REPO_ROOT / ".env") -> None:
+def _load_dotenv(env_path: Path = REPO_ROOT / ".env", override: bool = False) -> None:
     if not env_path.exists():
         return
     for line in env_path.read_text(encoding="utf-8").splitlines():
@@ -81,7 +81,10 @@ def _load_dotenv(env_path: Path = REPO_ROOT / ".env") -> None:
         if not s or s.startswith("#") or "=" not in s:
             continue
         k, v = s.split("=", 1)
-        os.environ.setdefault(k.strip(), v.strip())
+        if override:
+            os.environ[k.strip()] = v.strip()
+        else:
+            os.environ.setdefault(k.strip(), v.strip())
 
 
 def load_elecdmbl_scrips(refresh: bool = False) -> dict[str, dict]:

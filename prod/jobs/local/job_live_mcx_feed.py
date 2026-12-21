@@ -105,6 +105,8 @@ def main() -> int:
             break
         feed = None
         try:
+            _load_dotenv(override=True)
+            ctx = DhanContext(os.environ["DHAN_CLIENT_ID"].strip(), os.environ["DHAN_ACCESS_TOKEN"].strip())
             feed = MarketFeed(ctx, instruments, version="v2")
             feed.run_forever()
             backoff = 5.0
