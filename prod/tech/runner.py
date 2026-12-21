@@ -113,6 +113,24 @@ def run_daily_cycle(
         else:
             hold_advisory = f"EXIT_AT_SCHEDULED_CLOSE ({open_pos.planned_exit_date})"
 
+    samps = pred.samples[0]
+    q_vals = np.percentile(samps, [5, 10, 25, 50, 75, 90, 95])
+    quantiles = {
+        k: round(float(v), 1)
+        for k, v in zip(("p05", "p10", "p25", "p50", "p75", "p90", "p95"), q_vals)
+    }
+    lo_edge = float(np.floor(min(-1200.0, float(np.percentile(samps, 0.5))) / 100.0) * 100.0)
+    hi_edge = float(np.ceil(max(1200.0, float(np.percentile(samps, 99.5))) / 100.0) * 100.0)
+    n_bins = max(12, min(40, int(round((hi_edge - lo_edge) / 100.0))))
+    edges = np.linspace(lo_edge, hi_edge, n_bins + 1)
+    counts, _ = np.histogram(np.clip(samps, lo_edge + 1e-6, hi_edge - 1e-6), bins=edges)
+    probs = counts / max(1, len(samps))
+    dist_hist = {
+        "edges": [round(float(x), 1) for x in edges],
+        "probs": [round(float(p), 5) for p in probs],
+        "n_samples": int(len(samps)),
+    }
+
     report = {
         "status": "OK",
         "trade_date": trade_date.isoformat(),
@@ -130,6 +148,8 @@ def run_daily_cycle(
         "signal_side": signal.side,
         "signal_reason": signal.reason,
         "hold_advisory": hold_advisory,
+        "quantiles": quantiles,
+        "dist_hist": dist_hist,
         "dry_run": dry_run,
     }
 

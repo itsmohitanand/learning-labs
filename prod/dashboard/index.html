@@ -154,6 +154,46 @@
       </div>
     </div>
 
+    <div class="card" v-if="distData">
+      <div class="label" style="display:flex; justify-content:space-between; align-items:center;">
+        <span>Empirical ΔDAM Posterior Distribution &amp; Quantiles ({{ distData.n_samples }} CFM samples)</span>
+        <span v-if="hoverBin" style="text-transform:none; letter-spacing:0; font-weight:600; color:var(--text);">
+          [{{ hoverBin.lo }}, {{ hoverBin.hi }}] ₹/MWh · {{ (hoverBin.prob * 100).toFixed(1) }}%
+        </span>
+      </div>
+      <svg viewBox="0 0 820 190" style="width:100%; height:200px;" @mouseleave="hoverBinIdx = null">
+        <line x1="44" y1="24" x2="796" y2="24" stroke="var(--grid)" stroke-width="1" />
+        <line x1="44" y1="152" x2="796" y2="152" stroke="var(--border)" stroke-width="1" />
+        <line :x1="distX(0)" y1="20" :x2="distX(0)" y2="152" stroke="var(--muted)" stroke-dasharray="2 3" stroke-width="1" />
+        <rect v-for="(b, idx) in distData.bars" :key="idx"
+              :x="b.x" :y="b.y" :width="b.w" :height="b.h"
+              :fill="hoverBinIdx === idx ? 'var(--amber)' : 'var(--blue)'"
+              :opacity="hoverBinIdx === idx ? 0.85 : 0.45"
+              @mouseenter="hoverBinIdx = idx" />
+        <g v-for="q in distQuantiles" :key="q.lbl">
+          <line :x1="q.x" y1="22" :x2="q.x" y2="152" :stroke="q.color" :stroke-dasharray="q.dash" :stroke-width="q.w" />
+          <text :x="q.x" :y="q.ty" text-anchor="middle" :fill="q.color" font-size="9.5" font-weight="700">{{ q.lbl }}</text>
+        </g>
+        <g v-if="distActual !== null">
+          <line :x1="distActual.x" y1="14" :x2="distActual.x" y2="154" :stroke="distActual.color" stroke-width="2.4" />
+          <text :x="distActual.x + 5" y="18" :fill="distActual.color" font-size="10.5" font-weight="700">Actual {{ sign(distActual.val) }}₹{{ fmt(Math.abs(distActual.val)) }}</text>
+        </g>
+        <g v-for="tk in distData.ticks" :key="tk.v">
+          <text :x="tk.x" y="172" text-anchor="middle" fill="var(--muted)" font-size="10">{{ tk.v }}</text>
+        </g>
+      </svg>
+      <div class="sub" style="display:flex; flex-wrap:wrap; gap:12px; margin-top:4px;">
+        <span><strong>P5:</strong> {{ sign(distData.q.p05) }}₹{{ fmt(Math.abs(distData.q.p05)) }}</span>
+        <span><strong>P10:</strong> {{ sign(distData.q.p10) }}₹{{ fmt(Math.abs(distData.q.p10)) }}</span>
+        <span><strong>P25:</strong> {{ sign(distData.q.p25) }}₹{{ fmt(Math.abs(distData.q.p25)) }}</span>
+        <span><strong>P50:</strong> {{ sign(distData.q.p50) }}₹{{ fmt(Math.abs(distData.q.p50)) }}</span>
+        <span><strong>P75:</strong> {{ sign(distData.q.p75) }}₹{{ fmt(Math.abs(distData.q.p75)) }}</span>
+        <span><strong>P90:</strong> {{ sign(distData.q.p90) }}₹{{ fmt(Math.abs(distData.q.p90)) }}</span>
+        <span><strong>P95:</strong> {{ sign(distData.q.p95) }}₹{{ fmt(Math.abs(distData.q.p95)) }}</span>
+        <span v-if="distActual !== null" :class="distActual.val < 0 ? 'neg' : 'pos'"><strong>Actual: {{ sign(distActual.val) }}₹{{ fmt(Math.abs(distActual.val)) }}</strong></span>
+      </div>
+    </div>
+
     <div class="card">
       <div class="label">Today's MCX Orders ({{ (state.orders || []).length }})</div>
       <table>
@@ -237,6 +277,7 @@ createApp({
       tab: 'trading',
       theme: localStorage.getItem('mp_theme') || 'light',
       hoverIdx: null,
+      hoverBinIdx: null,
     };
   },
   computed: {
@@ -291,6 +332,48 @@ createApp({
       const p = this.hoverPt;
       if (!p) return 0;
       return (p.pnl || 0) - (this.state.position?.est_fee_rs || 0);
+    },
+    distData() {
+      const h = this.state.signal?.dist_hist, q = this.state.signal?.quantiles;
+      if (!h || !h.edges || !h.probs || !q) return null;
+      const lo = h.edges[0], hi = h.edges[h.edges.length - 1], span = Math.max(1, hi - lo);
+      const maxP = Math.max(0.01, ...h.probs) * 1.15;
+      const toX = v => 44 + ((Math.min(hi, Math.max(lo, v)) - lo) / span) * 752;
+      const bars = h.probs.map((p, i) => {
+        const x0 = toX(h.edges[i]), x1 = toX(h.edges[i + 1]);
+        const bh = (p / maxP) * 124;
+        return { x: x0 + 0.5, y: 152 - bh, w: Math.max(2, x1 - x0 - 1), h: bh, lo: h.edges[i], hi: h.edges[i + 1], prob: p };
+      });
+      const step = span > 2000 ? 400 : 200;
+      const ticks = [];
+      for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push({ v, x: toX(v) });
+      return { lo, hi, span, bars, ticks, q, n_samples: h.n_samples || 2560 };
+    },
+    distQuantiles() {
+      const d = this.distData;
+      if (!d) return [];
+      const toX = v => 44 + ((Math.min(d.hi, Math.max(d.lo, v)) - d.lo) / d.span) * 752;
+      const mu = this.state.signal?.mu_rs_mwh ?? this.state.signal?.mu_nov_cutoff;
+      const items = [
+        { lbl: 'P10', v: d.q.p10, color: 'var(--muted)', dash: '3 3', w: 1.2, ty: 34 },
+        { lbl: 'P25', v: d.q.p25, color: 'var(--blue)', dash: '3 3', w: 1.3, ty: 44 },
+        { lbl: 'P50', v: d.q.p50, color: 'var(--blue)', dash: 'none', w: 1.8, ty: 34 },
+        { lbl: 'P75', v: d.q.p75, color: 'var(--blue)', dash: '3 3', w: 1.3, ty: 44 },
+        { lbl: 'P90', v: d.q.p90, color: 'var(--muted)', dash: '3 3', w: 1.2, ty: 34 },
+      ];
+      if (mu !== undefined && mu !== null) items.push({ lbl: 'μ', v: mu, color: 'var(--amber)', dash: '4 2', w: 1.8, ty: 20 });
+      return items.map(it => ({ ...it, x: toX(it.v) }));
+    },
+    distActual() {
+      const d = this.distData, val = this.state.ddr?.actual_delta_dam;
+      if (!d || val === null || val === undefined) return null;
+      const x = 44 + ((Math.min(d.hi, Math.max(d.lo, val)) - d.lo) / d.span) * 752;
+      return { val, x, color: val < 0 ? 'var(--red)' : 'var(--green)' };
+    },
+    hoverBin() {
+      const d = this.distData;
+      if (!d || this.hoverBinIdx === null || !d.bars[this.hoverBinIdx]) return null;
+      return d.bars[this.hoverBinIdx];
     }
   },
   methods: {
@@ -302,6 +385,11 @@ createApp({
     },
     fmt(v) { return v == null || Number.isNaN(v) ? '—' : Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }); },
     sign(v) { return v > 0 ? '+' : (v < 0 ? '−' : ''); },
+    distX(v) {
+      const d = this.distData;
+      if (!d) return 44;
+      return 44 + ((Math.min(d.hi, Math.max(d.lo, v)) - d.lo) / d.span) * 752;
+    },
     onChartMove(e) {
       const b = this.chartBounds;
       if (!b || b.pts.length < 2) return;
