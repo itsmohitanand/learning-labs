@@ -11,7 +11,7 @@ cd "$APP_DIR"
 [ -f .env ] && chmod 600 .env
 [ -f .gcloud_adc.json ] && chmod 600 .gcloud_adc.json
 
-"$UV_BIN" venv .venv --python python3
+"$UV_BIN" venv .venv --python python3 --allow-existing 2>/dev/null || [ -d .venv ] || "$UV_BIN" venv .venv --python python3
 "$UV_BIN" pip install --python .venv/bin/python polars obstore dhanhq
 
 cp prod/deploy/mcx-token-refresh.service /etc/systemd/system/
