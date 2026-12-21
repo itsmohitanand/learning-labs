@@ -1,0 +1,14 @@
+[Unit]
+Description=MCX DhanHQ 22h Token Renewal
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/mcx-trader
+Environment=TZ=Asia/Kolkata
+ExecStart=/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_dhan_token_refresh --daemon --interval-hours 22
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

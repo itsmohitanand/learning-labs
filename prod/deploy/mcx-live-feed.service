@@ -1,0 +1,15 @@
+[Unit]
+Description=MCX ELECDMBL Live MarketFeed -> GCS
+After=network-online.target mcx-token-refresh.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/mcx-trader
+Environment=TZ=Asia/Kolkata
+Environment=GOOGLE_APPLICATION_CREDENTIALS=/opt/mcx-trader/.gcloud_adc.json
+ExecStart=/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_live_mcx_feed --bucket learning-labs-mcx-feed
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

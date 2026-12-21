@@ -1,0 +1,14 @@
+[Unit]
+Description=MCX MorningPulse Live PnL Dashboard
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/mcx-trader
+Environment=TZ=Asia/Kolkata
+ExecStart=/opt/mcx-trader/.venv/bin/python -m prod.dashboard.server --host 127.0.0.1 --port 8765
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
