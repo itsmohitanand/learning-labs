@@ -88,7 +88,64 @@ def _make_fns(wd: float, x_noise: float):
     return step_fn, val_fn
 
 
-_STEP_CACHE: dict[tuple[float, float], tuple] = {}
+_FIT_CACHE: dict[tuple, object] = {}
+
+
+def _make_vmap_train_fn(in_dim: int, hid: int, n_steps: int, bs: int, lr: float, wd: float, x_noise: float):
+    def loss_fn(params, y, x, w, key):
+        xn = x + x_noise * jax.random.normal(key, x.shape, dtype=jnp.float32)
+        pred = _forward(params, xn)
+        sq = jnp.sum((pred - y) ** 2, axis=-1)
+        return jnp.sum(w * sq) / (jnp.sum(w) + 1e-8)
+
+    vg = jax.value_and_grad(loss_fn)
+
+    def val_loss_fn(params, y, x, mask):
+        sq = (_forward(params, x) - y) ** 2
+        return jnp.sum(mask * sq) / jnp.maximum(jnp.sum(mask), 1.0)
+
+    def train_one_seed(key, Xf, yf, wf, cut, Xv, yv, vmask):
+        ki, kt = jax.random.split(key, 2)
+        params0 = _init_mlp(ki, in_dim, hid)
+        m0, v0 = adamw_init(params0)
+        init_carry = (params0, m0, v0, kt, jnp.float32(1e9), jnp.int32(n_steps), params0)
+
+        def scan_body(carry, s):
+            params, m, v, kt_c, best_vl, best_step, best_p = carry
+            kt_c, sk = jax.random.split(kt_c)
+            lr_s = jnp.float32(lr) * (0.1 + 0.9 * 0.5 * (1.0 + jnp.cos(jnp.pi * jnp.float32(s) / jnp.float32(n_steps))))
+            bi = jax.random.randint(sk, (bs,), 0, cut)
+            loss, grads = vg(params, yf[bi], Xf[bi], wf[bi], sk)
+            params, m, v = adamw_step(params, grads, m, v, s, lr_s, wd)
+
+            def check_val(args):
+                p, bvl, bst, bp = args
+                vl = val_loss_fn(p, yv, Xv, vmask)
+                return jax.lax.cond(vl < bvl, lambda: (vl, s, p), lambda: (bvl, bst, bp))
+
+            best_vl, best_step, best_p = jax.lax.cond(
+                (s % 50 == 0) | (s == n_steps),
+                check_val,
+                lambda args: (args[1], args[2], args[3]),
+                (params, best_vl, best_step, best_p),
+            )
+            return (params, m, v, kt_c, best_vl, best_step, best_p), None
+
+        (_, _, _, _, _, best_step, best_p), _ = jax.lax.scan(
+            scan_body, init_carry, jnp.arange(1, n_steps + 1, dtype=jnp.int32)
+        )
+        return best_p, best_step
+
+    return jax.jit(jax.vmap(train_one_seed, in_axes=(0, None, None, None, None, None, None, None)))
+
+
+def _pad_to_bucket(arr: np.ndarray, bucket: int) -> np.ndarray:
+    n = arr.shape[0]
+    n_pad = ((n + bucket - 1) // bucket) * bucket
+    if n_pad == n:
+        return arr
+    pad_shape = (n_pad - n,) + arr.shape[1:]
+    return np.concatenate([arr, np.zeros(pad_shape, dtype=arr.dtype)], axis=0)
 
 
 class JaxMLPRegressor(PointModel):
@@ -127,6 +184,12 @@ class JaxMLPRegressor(PointModel):
             _STEP_CACHE[key] = _make_fns(self.wd, self.x_noise)
         return _STEP_CACHE[key]
 
+    def _vmap_train(self, in_dim: int, bs: int):
+        key = (in_dim, self.hid, self.n_steps, bs, self.lr, self.wd, self.x_noise)
+        if key not in _FIT_CACHE:
+            _FIT_CACHE[key] = _make_vmap_train_fn(in_dim, self.hid, self.n_steps, bs, self.lr, self.wd, self.x_noise)
+        return _FIT_CACHE[key]
+
     def fit(self, X: np.ndarray, y: np.ndarray, sample_weight: np.ndarray | None = None) -> "JaxMLPRegressor":
         Xa = np.asarray(X, dtype=np.float64)
         ya = np.asarray(y, dtype=np.float64)
@@ -142,42 +205,39 @@ class JaxMLPRegressor(PointModel):
         wtr_f = wa.astype(np.float32)
 
         cut = max(1, int(len(ytr_s) * (1.0 - self.val_frac)))
-        Xf, yf, wf = jnp.asarray(Xtr_s[:cut]), jnp.asarray(ytr_s[:cut]), jnp.asarray(wtr_f[:cut])
-        Xv, yv = jnp.asarray(Xtr_s[cut:]), jnp.asarray(ytr_s[cut:])
-        Xfull, yfull, wfull = jnp.asarray(Xtr_s), jnp.asarray(ytr_s), jnp.asarray(wtr_f)
-        step_fn, val_fn = self._fns()
+        n_val = max(1, len(ytr_s) - cut)
+        bs = min(256, cut)
 
+        Xf = jnp.asarray(_pad_to_bucket(Xtr_s[:cut], 512))
+        yf = jnp.asarray(_pad_to_bucket(ytr_s[:cut], 512))
+        wf = jnp.asarray(_pad_to_bucket(wtr_f[:cut], 512))
+        Xv = jnp.asarray(_pad_to_bucket(Xtr_s[cut:], 128))
+        yv = jnp.asarray(_pad_to_bucket(ytr_s[cut:], 128))
+        vmask = jnp.asarray((np.arange(Xv.shape[0]) < n_val).astype(np.float32)[:, None])
+
+        keys = jnp.stack([jax.random.PRNGKey(self.seed * 100 + ei * 17) for ei in range(self.n_ens)])
+        train_fn = self._vmap_train(Xa.shape[1], bs)
+        best_ps, best_steps = train_fn(keys, Xf, yf, wf, jnp.int32(cut), Xv, yv, vmask)
+        best_ps_np = {k: np.asarray(v) for k, v in best_ps.items()}
+
+        if not self.refit_full:
+            self.params_list_ = [{k: v[ei] for k, v in best_ps_np.items()} for ei in range(self.n_ens)]
+            return self
+
+        step_fn, _ = self._fns()
+        Xfull, yfull, wfull = jnp.asarray(Xtr_s), jnp.asarray(ytr_s), jnp.asarray(wtr_f)
         self.params_list_ = []
         for ei in range(self.n_ens):
-            key = jax.random.PRNGKey(self.seed * 100 + ei * 17)
-            ki, kt = jax.random.split(key, 2)
-            params = _init_mlp(ki, Xa.shape[1], self.hid)
-            m, v = adamw_init(params)
-            best_vl, best_step, best_p = 1e9, self.n_steps, params
-            for s in range(1, self.n_steps + 1):
-                kt, sk = jax.random.split(kt)
+            ki2, kt2 = jax.random.split(jax.random.PRNGKey(self.seed * 100 + ei * 17), 2)
+            params_f = _init_mlp(ki2, Xa.shape[1], self.hid)
+            mf, vf = adamw_init(params_f)
+            for s in range(1, int(best_steps[ei]) + 1):
+                kt2, sk = jax.random.split(kt2)
                 lr_s = float(self.lr * (0.1 + 0.9 * 0.5 * (1.0 + np.cos(np.pi * s / self.n_steps))))
-                bs = min(256, int(Xf.shape[0]))
-                bi = jax.random.randint(sk, (bs,), 0, Xf.shape[0])
-                params, m, v, _ = step_fn(params, m, v, yf[bi], Xf[bi], wf[bi], sk, s, lr_s)
-                if s % 50 == 0 or s == self.n_steps:
-                    vl = float(val_fn(params, yv, Xv))
-                    if vl < best_vl:
-                        best_vl, best_step, best_p = vl, s, params
-
-            if self.refit_full:
-                ki2, kt2 = jax.random.split(jax.random.PRNGKey(self.seed * 100 + ei * 17), 2)
-                params_f = _init_mlp(ki2, Xa.shape[1], self.hid)
-                mf, vf = adamw_init(params_f)
-                for s in range(1, best_step + 1):
-                    kt2, sk = jax.random.split(kt2)
-                    lr_s = float(self.lr * (0.1 + 0.9 * 0.5 * (1.0 + np.cos(np.pi * s / self.n_steps))))
-                    bs = min(256, int(Xfull.shape[0]))
-                    bi = jax.random.randint(sk, (bs,), 0, Xfull.shape[0])
-                    params_f, mf, vf, _ = step_fn(params_f, mf, vf, yfull[bi], Xfull[bi], wfull[bi], sk, s, lr_s)
-                best_p = params_f
-
-            self.params_list_.append({k: np.asarray(val) for k, val in best_p.items()})
+                bs_f = min(256, int(Xfull.shape[0]))
+                bi = jax.random.randint(sk, (bs_f,), 0, Xfull.shape[0])
+                params_f, mf, vf, _ = step_fn(params_f, mf, vf, yfull[bi], Xfull[bi], wfull[bi], sk, s, lr_s)
+            self.params_list_.append({k: np.asarray(val) for k, val in params_f.items()})
         return self
 
     def predict(self, X: np.ndarray) -> np.ndarray:

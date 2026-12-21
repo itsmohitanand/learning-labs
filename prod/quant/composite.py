@@ -33,9 +33,9 @@ from prod.quant.models import (
 
 @dataclass(frozen=True)
 class DeltaDAMConfig:
-    """Hyperparameters for the production DeltaDAMModel (50/50 Raw + Rank-Gauss Mixture)."""
+    """Hyperparameters for the production DeltaDAMModel (DeltaDAM_RawCFM_v1 primary + Rank-Gauss comparison)."""
 
-    ew_half_life_days: float = 365.0
+    ew_half_life_days: float = 730.0
     mlp_n_ens: int = 10
     mlp_hid: int = 48
     mlp_steps: int = 500
