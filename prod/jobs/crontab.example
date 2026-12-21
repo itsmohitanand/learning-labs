@@ -8,4 +8,4 @@
 00 14 * * 1-5 cd /path/to/learning-labs && uv run python -m prod.jobs.local.job_1400_dam_refresh --fetch >> data/prod_runs/cron_1400.log 2>&1
 
 # --- Quarterly Offline TRAINING Pipeline (1st of Jan/Apr/Jul/Oct at 06:00 IST) ---
-00 06 1 1,4,7,10 * cd /path/to/learning-labs && uv run python -m prod.jobs.training.download_training_data --only all && uv run python -m prod.jobs.training.build_training_dataset --with-mcx && uv run python -m prod.jobs.training.train_model --save-model >> data/prod_runs/cron_retrain.log 2>&1
+00 06 1 1,4,7,10 * cd /path/to/learning-labs && uv run python -m prod.jobs.training.download_training_data --only all && uv run python -m prod.jobs.training.build_training_dataset --with-mcx && uv run python -m prod.jobs.training.train_model --save-model && bash prod/deploy/push_model.sh >> data/prod_runs/cron_retrain.log 2>&1

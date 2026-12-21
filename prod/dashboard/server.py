@@ -244,9 +244,57 @@ class StateProvider:
             "ddr": {**ddr, "implied_rem_dam": implied_rem},
             "signal": sig,
             "overnight_jump": self._overnight_jump_state(q),
+            "oof_scatter": self._oof_scatter(),
             "series": series,
             "data_tab": data_tab,
         }
+
+    def _oof_scatter(self) -> list[dict]:
+        """OOF μ vs realised ΔDAM (MCP(d+1) − MCP(d)), plus live days from signal_*.json.
+
+        Cached on input mtimes because the dashboard polls /api/state every few seconds.
+        """
+        sc_path = DASHBOARD_DIR / "oof_scatter.json"
+        if not sc_path.exists():
+            return []
+        dam_p = IEX_DIR / "dam_daily.parquet"
+        sig_paths = sorted(PROD_REPORTS_DIR.glob("signal_*.json"))
+        key = tuple((str(f), f.stat().st_mtime) for f in [sc_path, *sig_paths, *([dam_p] if dam_p.exists() else [])])
+        cached = getattr(self, "_oof_cache", None)
+        if cached and cached[0] == key:
+            return cached[1]
+
+        pts: list[dict] = json.loads(sc_path.read_text(encoding="utf-8"))
+        seen = {p["d"] for p in pts}
+        new_sigs = [f for f in sig_paths if f.stem.removeprefix("signal_") not in seen]
+        if dam_p.exists() and new_sigs:
+            ddam = (
+                pl.read_parquet(dam_p, columns=["date", "mcp_rs_mwh"])
+                .sort("date")
+                .select(
+                    pl.col("date").cast(pl.String).alias("d"),
+                    (pl.col("mcp_rs_mwh").shift(-1) - pl.col("mcp_rs_mwh")).round(1).alias("a"),
+                )
+                .drop_nulls()
+            )
+            ddam_map = dict(zip(ddam["d"].to_list(), ddam["a"].to_list()))
+            for sp in new_sigs:
+                d_s = sp.stem.removeprefix("signal_")
+                if d_s not in ddam_map:
+                    continue  # actual ΔDAM not published yet
+                sig = json.loads(sp.read_text(encoding="utf-8"))
+                mu = sig.get("mu_rs_mwh")
+                if mu is None:
+                    continue
+                pts.append({
+                    "d": d_s,
+                    "p": round(float(mu), 1),
+                    "a": ddam_map[d_s],
+                    "tr": float(sig.get("joint_score") or 0.0) >= 190.0,
+                })
+        pts.sort(key=lambda p: p["d"])
+        self._oof_cache = (key, pts)
+        return pts
 
     def _overnight_jump_state(self, quote: dict) -> dict:
         oj_path = PROD_REPORTS_DIR / "oj_state.json"

@@ -1,0 +1,14 @@
+[Unit]
+Description=MorningPulse 10:00 IST dry-run signal (writes data/prod_runs/signal_<date>.json; never places orders)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/mcx-trader
+Environment=TZ=Asia/Kolkata
+# Retries (10:30, 11:00) only run if today's signal is not written yet (e.g. RTM 00-09 not cleared at 10:00).
+ExecCondition=/bin/sh -c 'test ! -f /opt/mcx-trader/data/prod_runs/signal_$$(date +%%F).json'
+ExecCondition=/usr/bin/test -f /opt/mcx-trader/prod_models/latest.pkl
+ExecStart=/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_1000_morning_entry --dry-run
+TimeoutStartSec=15min
+Nice=10

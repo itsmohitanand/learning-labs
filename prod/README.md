@@ -21,6 +21,8 @@ prod/
 │   └── builder.py             # build_and_save_training_dataset, build_live_feature_row, build_and_save_mcx_panel
 ├── deploy/                    # Hetzner systemd units, Caddyfile & setup_hetzner.sh
 │   ├── mcx-data-refresh.timer # 07:50, 14:05, 15:10, 23:45 IST (02:20, 08:35, 09:40, 18:15 UTC)
+│   ├── mcx-morning-signal.timer # Mon-Fri 10:00 IST dry-run signal_<date>.json (+10:30/11:00 retries)
+│   ├── push_model.sh          # Copy gitignored prod_models/latest.pkl to Hetzner (run after each retrain)
 │   └── ...
 ├── jobs/                      # Thin CLI entrypoints only (all logic lives in modules)
 │   ├── crontab.example        # Mon-Fri 10:00/12:00/14:00 IST + quarterly offline retrain
@@ -75,6 +77,13 @@ uv run python -m prod.jobs.local.job_1200_auction_check
 # 14:00 / 15:10 IST — Refresh printed DAM/RTM/GDAM, score yesterday's blind forecast, log info S1 drift
 uv run python -m prod.jobs.local.job_1400_dam_refresh --fetch
 ```
+
+### Dashboard "Predicted vs Actual ΔDAM" history
+- **Past days:** `prod/dashboard/oof_scatter.json` (committed) = walk-forward OOF μ vs ΔDAM(d)=MCP(d+1)−MCP(d).
+  Rebuilt by every `train_model` run, or alone with `uv run python -m prod.jobs.training.build_oof_scatter --use-cached-s1` (~30s).
+  Commit + push the refreshed JSON so Hetzner picks it up.
+- **New days:** the dashboard appends each `data/prod_runs/signal_<date>.json` once the next day's DAM is published.
+  On Hetzner these come from `mcx-morning-signal.timer` (dry-run only, never orders), which needs `prod/deploy/push_model.sh` run once per retrain.
 
 ## Reusing Individual Predictors in Another Strategy
 ```python

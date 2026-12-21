@@ -12,19 +12,24 @@ cd "$APP_DIR"
 [ -f .gcloud_adc.json ] && chmod 600 .gcloud_adc.json
 
 "$UV_BIN" venv .venv --python python3 --allow-existing 2>/dev/null || [ -d .venv ] || "$UV_BIN" venv .venv --python python3
-"$UV_BIN" pip install --python .venv/bin/python polars obstore dhanhq
+# Exact locked versions (jax/xgboost/scipy) so prod_models/latest.pkl unpickles identically to where it was trained.
+"$UV_BIN" export --frozen --no-hashes --no-emit-project --no-dev -o /tmp/mcx-requirements.txt
+"$UV_BIN" pip install --python .venv/bin/python -r /tmp/mcx-requirements.txt
 
 cp prod/deploy/mcx-token-refresh.service /etc/systemd/system/
 cp prod/deploy/mcx-live-feed.service /etc/systemd/system/
 cp prod/deploy/mcx-dashboard.service /etc/systemd/system/
 cp prod/deploy/mcx-data-refresh.service /etc/systemd/system/
 cp prod/deploy/mcx-data-refresh.timer /etc/systemd/system/
+cp prod/deploy/mcx-morning-signal.service /etc/systemd/system/
+cp prod/deploy/mcx-morning-signal.timer /etc/systemd/system/
 cp prod/deploy/Caddyfile /etc/caddy/Caddyfile
 
 systemctl daemon-reload
-systemctl enable mcx-token-refresh mcx-live-feed mcx-dashboard mcx-data-refresh.timer
+systemctl enable mcx-token-refresh mcx-live-feed mcx-dashboard mcx-data-refresh.timer mcx-morning-signal.timer
 systemctl restart mcx-token-refresh mcx-live-feed mcx-dashboard
-systemctl start mcx-data-refresh.timer
+systemctl start mcx-data-refresh.timer mcx-morning-signal.timer
+[ -f prod_models/latest.pkl ] || echo "WARN: prod_models/latest.pkl missing — run prod/deploy/push_model.sh locally"
 systemctl reload caddy
 
 systemctl status --no-pager mcx-token-refresh mcx-live-feed mcx-dashboard

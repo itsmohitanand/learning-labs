@@ -20,6 +20,7 @@ from prod.quant.backtest import run_backtest
 from prod.quant.models import DeltaDAMConfig
 from prod.quant.features import build_feature_table
 from prod.quant.execution_strategy import MorningPulseConfig, MorningPulseStrategy
+from prod.quant.oof import oof_prediction_frame, write_oof_outputs
 from prod.quant.validation import newey_west_dm, score_distribution
 from prod.quant.walkforward import fit_production_model, run_stage1_oof, run_stage2_oof
 from prod.tech.config import IEX_DIR, MCX_CACHE_DIR, MODEL_ARTIFACT_DIR, PSP_DIR, TICK_DIR, WEATHER_DIR
@@ -62,12 +63,10 @@ def main() -> int:
     mu_d, t_d, p_d = newey_west_dm(v_raw["crps"] - v_rg["crps"], lag=5)
     print(f"Diebold-Mariano CRPS (Raw - RankGauss): diff={mu_d:+.4f}, t={t_d:+.2f}, p={p_d:.4f}")
 
-    pred_df = pl.DataFrame({
-        "date": wf["dates"],
-        "mu": S_mix.mean(axis=1),
-        "sd": S_mix.std(axis=1),
-        "p_win": np.maximum((S_mix > 0.0).mean(axis=1), 1.0 - (S_mix > 0.0).mean(axis=1)),
-    })
+    oof = oof_prediction_frame(wf)
+    pq_path, sc_path = write_oof_outputs(oof, args.freq)
+    print(f"Saved OOF predictions -> {pq_path} & dashboard scatter -> {sc_path} ({oof.height} days)")
+    pred_df = oof.select("date", "mu", "sd", "p_win")
     mcx_panel = load_mcx_rank1_panel(TICK_DIR)
     ddr_map = compute_monthly_ddr_map(iex["dam_daily"])
 
