@@ -113,7 +113,31 @@ depth_feed = FullDepth(ctx, [(MarketFeed.MCX, sid) for sid in scrips], depth_lev
 
 ---
 
-## 4. Operational Rules & Gotchas
+## 4. Automated 24h Token Refresh (No Manual Copy-Paste)
+
+`dhanhq==2.3.0` includes `DhanLogin` with two ways to avoid manual daily tokens:
+
+1. **Rolling renewal (`DhanLogin.renew_token`) — zero extra secrets:**
+   If called **before** the current 24h token expires (e.g. daily cron at `08:30 IST` or `22:00 IST`), it issues a fresh 24h token:
+
+   ```python
+   import os
+   from pathlib import Path
+   from dhanhq import DhanLogin
+   from prod.tech.excom import _load_dotenv
+
+   _load_dotenv()
+   login = DhanLogin(os.environ["DHAN_CLIENT_ID"])
+   new_tok = login.renew_token(os.environ["DHAN_ACCESS_TOKEN"])
+   # Update DHAN_ACCESS_TOKEN in .env (keep DHAN_CLIENT_ID intact)
+   ```
+
+2. **Unattended recovery after expiry (`DhanLogin.generate_token(pin, totp)`):**
+   If the machine was off over the weekend and the token expired, `generate_token(pin, totp)` generates a brand-new token programmatically using your Dhan PIN and TOTP secret (e.g., via `pyotp.TOTP(secret).now()`).
+
+---
+
+## 5. Operational Rules & Gotchas
 
 - **Token lifecycle:** DhanHQ access tokens expire every 24 hours. Refresh `DHAN_ACCESS_TOKEN` in `.env` before `09:00 IST`.
 - **REST vs WebSocket:** Do **not** poll `/v2/marketfeed/quote` in a tight loop (it is rate-limited to **1 req/sec**, enforced by `DhanExCom.get_quote`). Use WebSocket (`MarketFeed`) for continuous recording and `DhanExCom.get_quote` only for pre-trade validation.
