@@ -5,9 +5,17 @@ from prod.quant.execution_strategy.morning_pulse import (
     MorningPulseStrategy,
     SignalDecision,
 )
+from prod.quant.execution_strategy.overnight_jump import (
+    OvernightJumpDecision,
+    OvernightJumpStrategy,
+    OvernightJumpStrategyConfig,
+)
 
 __all__ = [
     "MorningPulseConfig",
     "MorningPulseStrategy",
+    "OvernightJumpDecision",
+    "OvernightJumpStrategy",
+    "OvernightJumpStrategyConfig",
     "SignalDecision",
 ]

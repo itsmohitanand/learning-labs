@@ -243,9 +243,27 @@ class StateProvider:
             "orders": orders,
             "ddr": {**ddr, "implied_rem_dam": implied_rem},
             "signal": sig,
+            "overnight_jump": self._overnight_jump_state(q),
             "series": series,
             "data_tab": data_tab,
         }
+
+    def _overnight_jump_state(self, quote: dict) -> dict:
+        oj_path = PROD_REPORTS_DIR / "oj_state.json"
+        if not oj_path.exists():
+            return {"open_position": None, "last_signal": None, "closed_trades": [], "realized_net_rs": 0.0, "live_net_rs": 0.0}
+        st = json.loads(oj_path.read_text(encoding="utf-8"))
+        pos = st.get("open_position")
+        live_net = 0.0
+        if pos:
+            side = int(pos["side"])
+            ep = float(pos["entry_px"])
+            lots = int(pos.get("lots", 1))
+            mark = float(quote.get("bid") if side > 0 else quote.get("ask") or quote.get("ltp") or ep)
+            fee = exact_leg_fees_rs(ep, mark, side, lots=lots)[0] * 2.0
+            live_net = round(side * (mark - ep) * CONTRACT.lot_mwh * lots - fee, 1)
+        st["live_net_rs"] = live_net
+        return st
 
     def _next_schedule_ist(self) -> dict:
         now = dt.datetime.now()

@@ -195,6 +195,53 @@
     </div>
 
     <div class="card">
+      <div class="label">OvernightJumpXGB (Paper Trading · 23:20 → 10:00 IST · Independent of Live MorningPulse)</div>
+      <table>
+        <tbody>
+          <tr>
+            <th>Paper Position</th>
+            <td>
+              <template v-if="state.overnight_jump?.open_position">
+                <span :class="state.overnight_jump.open_position.side > 0 ? 'pos' : 'neg'">
+                  <strong>{{ state.overnight_jump.open_position.side > 0 ? 'LONG' : 'SHORT' }} {{ state.overnight_jump.open_position.lots }} Lot</strong>
+                </span>
+                @ ₹{{ fmt(state.overnight_jump.open_position.entry_px) }}
+                · Live Paper PnL:
+                <strong :class="state.overnight_jump.live_net_rs >= 0 ? 'pos' : 'neg'">
+                  {{ sign(state.overnight_jump.live_net_rs) }}₹{{ fmt(Math.abs(state.overnight_jump.live_net_rs)) }}
+                </strong>
+                <span class="muted"> (Exit: {{ state.overnight_jump.open_position.planned_exit }})</span>
+              </template>
+              <span v-else class="muted">FLAT (0 paper lots)</span>
+            </td>
+          </tr>
+          <tr>
+            <th>Latest OJ Signal</th>
+            <td>
+              <template v-if="state.overnight_jump?.last_signal">
+                <span :class="state.overnight_jump.last_signal.pred_rs_mwh >= 0 ? 'pos' : 'neg'">
+                  <strong>{{ sign(state.overnight_jump.last_signal.pred_rs_mwh) }}₹{{ fmt(Math.abs(state.overnight_jump.last_signal.pred_rs_mwh)) }}/MWh</strong>
+                </span>
+                · {{ state.overnight_jump.last_signal.signal_reason }}
+                <span class="muted"> ({{ state.overnight_jump.last_signal.scored_at }} · Eve RTM spd: ₹{{ fmt(state.overnight_jump.last_signal.rtm_eve_spd_live) }})</span>
+              </template>
+              <span v-else class="muted">Pending (scores at 23:20 IST)</span>
+            </td>
+          </tr>
+          <tr>
+            <th>Realized Paper PnL</th>
+            <td>
+              <span :class="(state.overnight_jump?.realized_net_rs || 0) >= 0 ? 'pos' : 'neg'">
+                <strong>{{ sign(state.overnight_jump?.realized_net_rs || 0) }}₹{{ fmt(Math.abs(state.overnight_jump?.realized_net_rs || 0)) }}</strong>
+              </span>
+              <span class="muted"> ({{ (state.overnight_jump?.closed_trades || []).length }} closed paper trades)</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
       <div class="label">Today's MCX Orders ({{ (state.orders || []).length }})</div>
       <table>
         <thead><tr><th>Order ID</th><th>Time</th><th>Side</th><th>Qty</th><th>Type</th><th>Price</th><th>Status</th></tr></thead>
