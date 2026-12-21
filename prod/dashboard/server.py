@@ -43,6 +43,7 @@ class StateProvider:
         self._excom: DhanExCom | None = None
         self._last_dhan_ts: float = 0.0
         self._dhan_cache: dict = {}
+        self._live_pts: list[dict] = []
 
     def _get_excom(self) -> DhanExCom:
         if self._excom is None:
@@ -78,6 +79,16 @@ class StateProvider:
                     "positions": positions,
                     "orders": orders,
                 }
+                if q.mid > 0:
+                    self._live_pts.append({
+                        "ts": dt.datetime.now().strftime("%H:%M:%S"),
+                        "px": round(q.mid, 2),
+                        "ltp": q.ltp,
+                        "bid": q.bid,
+                        "ask": q.ask,
+                    })
+                    if len(self._live_pts) > 360:
+                        self._live_pts = self._live_pts[-360:]
                 self._last_dhan_ts = time.monotonic()
             except Exception as exc:
                 _load_dotenv(override=True)
@@ -136,6 +147,11 @@ class StateProvider:
                 continue
             pnl = (side * (px - entry_px) * CONTRACT.lot_mwh * max(1, lots)) if (entry_px and side != 0) else 0.0
             pts.append({"ts": str(last_recv or "")[-12:-4], "px": round(px, 2), "ltp": ltp, "bid": bid, "ask": ask, "pnl": round(pnl, 1)})
+        for lp in self._live_pts:
+            if not pts or lp["ts"] >= pts[-1]["ts"]:
+                pnl = (side * (lp["px"] - entry_px) * CONTRACT.lot_mwh * max(1, lots)) if (entry_px and side != 0) else 0.0
+                pts.append({**lp, "pnl": round(pnl, 1)})
+                last_recv = lp["ts"]
         if len(pts) > 180:
             step = max(1, len(pts) // 180)
             pts = pts[::step]

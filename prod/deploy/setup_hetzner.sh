@@ -17,10 +17,14 @@ cd "$APP_DIR"
 cp prod/deploy/mcx-token-refresh.service /etc/systemd/system/
 cp prod/deploy/mcx-live-feed.service /etc/systemd/system/
 cp prod/deploy/mcx-dashboard.service /etc/systemd/system/
+cp prod/deploy/mcx-data-refresh.service /etc/systemd/system/
+cp prod/deploy/mcx-data-refresh.timer /etc/systemd/system/
 cp prod/deploy/Caddyfile /etc/caddy/Caddyfile
 
 systemctl daemon-reload
-systemctl enable --now mcx-token-refresh mcx-live-feed mcx-dashboard
+systemctl enable mcx-token-refresh mcx-live-feed mcx-dashboard mcx-data-refresh.timer
+systemctl restart mcx-token-refresh mcx-live-feed mcx-dashboard
+systemctl start mcx-data-refresh.timer
 systemctl reload caddy
 
 systemctl status --no-pager mcx-token-refresh mcx-live-feed mcx-dashboard

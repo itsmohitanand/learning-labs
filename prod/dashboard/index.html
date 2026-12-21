@@ -85,8 +85,14 @@
 
     <div class="grid-2">
       <div class="card">
-        <div class="label">Intraday Price &amp; Entry Level ({{ state.series?.packet_count || 0 }} live ticks)</div>
-        <svg viewBox="0 0 600 185" v-if="chartPath">
+        <div class="label" style="display:flex; justify-content:space-between; align-items:center;">
+          <span>Intraday Price &amp; Entry Level ({{ state.series?.packet_count || 0 }} live ticks)</span>
+          <span v-if="hoverPt" style="text-transform:none; letter-spacing:0; font-weight:600; color:var(--text);">
+            {{ hoverPt.ts }} · ₹{{ fmt(hoverPt.px) }} · Net:
+            <span :class="hoverNetPnl >= 0 ? 'pos' : 'neg'">{{ sign(hoverNetPnl) }}₹{{ fmt(Math.abs(hoverNetPnl)) }}</span>
+          </span>
+        </div>
+        <svg viewBox="0 0 600 185" v-if="chartPath" @mousemove="onChartMove" @mouseleave="hoverIdx = null" style="cursor:crosshair;">
           <g v-for="t in yTicks" :key="t.label">
             <line x1="56" :y1="t.y" x2="592" :y2="t.y" stroke="var(--grid)" stroke-width="1" />
             <text x="50" :y="t.y + 4" text-anchor="end" fill="var(--muted)" font-size="10">₹{{ t.label }}</text>
@@ -94,6 +100,15 @@
           <line v-if="entryY !== null" x1="56" :y1="entryY" x2="592" :y2="entryY" stroke="var(--amber)" stroke-dasharray="4 4" stroke-width="1.5" />
           <text v-if="entryY !== null" x="590" :y="entryY - 4" text-anchor="end" fill="var(--amber)" font-size="10">Entry ₹{{ fmt(state.position?.entry_px) }}</text>
           <path :d="chartPath" fill="none" stroke="var(--blue)" stroke-width="2" />
+          <g v-if="hoverPt">
+            <line :x1="hoverX" y1="16" :x2="hoverX" y2="156" stroke="var(--muted)" stroke-dasharray="3 3" stroke-width="1" />
+            <circle :cx="hoverX" :cy="hoverY" r="4" fill="var(--blue)" stroke="var(--card)" stroke-width="1.5" />
+            <rect :x="tooltipX" y="18" width="142" height="44" rx="4" fill="var(--card)" stroke="var(--border)" stroke-width="1" />
+            <text :x="tooltipX + 8" y="34" fill="var(--muted)" font-size="10">{{ hoverPt.ts }} · ₹{{ fmt(hoverPt.px) }}</text>
+            <text :x="tooltipX + 8" y="51" :fill="hoverNetPnl >= 0 ? 'var(--green)' : 'var(--red)'" font-size="11" font-weight="700">
+              PnL: {{ sign(hoverNetPnl) }}₹{{ fmt(Math.abs(hoverNetPnl)) }}
+            </text>
+          </g>
           <text x="56" y="178" fill="var(--muted)" font-size="10">{{ chartBounds?.t0 }}</text>
           <text x="324" y="178" text-anchor="middle" fill="var(--muted)" font-size="10">{{ chartBounds?.tMid }}</text>
           <text x="592" y="178" text-anchor="end" fill="var(--muted)" font-size="10">{{ chartBounds?.t1 }}</text>
@@ -180,7 +195,8 @@ createApp({
       state: {},
       loaded: false,
       tab: 'trading',
-      theme: localStorage.getItem('mp_theme') || 'dark',
+      theme: localStorage.getItem('mp_theme') || 'light',
+      hoverIdx: null,
     };
   },
   computed: {
@@ -214,6 +230,27 @@ createApp({
       const b = this.chartBounds, ep = this.state.position?.entry_px;
       if (!b || !ep) return null;
       return 156 - ((ep - b.lo) / Math.max(1, b.hi - b.lo)) * 140;
+    },
+    hoverPt() {
+      const b = this.chartBounds;
+      if (!b || this.hoverIdx === null || this.hoverIdx < 0 || this.hoverIdx >= b.pts.length) return null;
+      return b.pts[this.hoverIdx];
+    },
+    hoverX() {
+      const b = this.chartBounds;
+      if (!b || this.hoverIdx === null || b.pts.length < 2) return 56;
+      return 56 + (this.hoverIdx / (b.pts.length - 1)) * 536;
+    },
+    hoverY() {
+      const b = this.chartBounds, p = this.hoverPt;
+      if (!b || !p) return 80;
+      return 156 - ((p.px - b.lo) / Math.max(1, b.hi - b.lo)) * 140;
+    },
+    tooltipX() { return this.hoverX > 420 ? this.hoverX - 150 : this.hoverX + 10; },
+    hoverNetPnl() {
+      const p = this.hoverPt;
+      if (!p) return 0;
+      return (p.pnl || 0) - (this.state.position?.est_fee_rs || 0);
     }
   },
   methods: {
@@ -225,6 +262,14 @@ createApp({
     },
     fmt(v) { return v == null || Number.isNaN(v) ? '—' : Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }); },
     sign(v) { return v > 0 ? '+' : (v < 0 ? '−' : ''); },
+    onChartMove(e) {
+      const b = this.chartBounds;
+      if (!b || b.pts.length < 2) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const vx = ((e.clientX - rect.left) / rect.width) * 600;
+      const frac = Math.min(1, Math.max(0, (vx - 56) / 536));
+      this.hoverIdx = Math.round(frac * (b.pts.length - 1));
+    },
     async triggerSync() {
       await fetch('/api/sync-inputs', { method: 'POST' });
       this.refresh();

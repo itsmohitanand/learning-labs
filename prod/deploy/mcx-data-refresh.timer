@@ -1,0 +1,11 @@
+[Unit]
+Description=MCX Data Refresh Schedule (07:50, 14:05, 23:45 IST -> 02:20, 08:35, 18:15 UTC)
+
+[Timer]
+OnCalendar=*-*-* 02:20:00
+OnCalendar=*-*-* 08:35:00
+OnCalendar=*-*-* 18:15:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

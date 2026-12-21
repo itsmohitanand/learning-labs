@@ -1,0 +1,10 @@
+[Unit]
+Description=MCX Incremental IEX + Open-Meteo Refresh -> Parquet + GCS
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/mcx-trader
+Environment=TZ=Asia/Kolkata
+Environment=GOOGLE_APPLICATION_CREDENTIALS=/opt/mcx-trader/.gcloud_adc.json
+ExecStart=/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_refresh_all_data --bucket learning-labs-mcx-feed

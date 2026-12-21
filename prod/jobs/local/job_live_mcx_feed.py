@@ -16,6 +16,7 @@ import asyncio
 import datetime as dt
 import json
 import os
+import signal
 import time
 from pathlib import Path
 
@@ -71,6 +72,13 @@ def main() -> int:
     last_flush = time.monotonic()
     last_sync = time.monotonic()
     t_start = time.monotonic()
+    stop_requested = False
+
+    def _on_sigterm(_signum: int, _frame: object) -> None:
+        nonlocal stop_requested
+        stop_requested = True
+
+    signal.signal(signal.SIGTERM, _on_sigterm)
 
     def flush(force: bool = False) -> None:
         nonlocal last_flush, last_sync
@@ -100,7 +108,7 @@ def main() -> int:
         flush()
 
     backoff = 5.0
-    while dt.datetime.now().time() < dt.time(23, 55):
+    while not stop_requested and dt.datetime.now().time() < dt.time(23, 55):
         if args.max_seconds > 0 and time.monotonic() - t_start >= args.max_seconds:
             break
         feed = None
@@ -110,7 +118,7 @@ def main() -> int:
             feed = MarketFeed(ctx, instruments, version="v2")
             feed.run_forever()
             backoff = 5.0
-            while dt.datetime.now().time() < dt.time(23, 55):
+            while not stop_requested and dt.datetime.now().time() < dt.time(23, 55):
                 if args.max_seconds > 0 and time.monotonic() - t_start >= args.max_seconds:
                     break
                 try:
