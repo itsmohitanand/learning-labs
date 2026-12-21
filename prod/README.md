@@ -63,7 +63,7 @@ uv run python -m prod.jobs.training.download_training_data --only all
 uv run python -m prod.jobs.training.build_training_dataset --with-mcx
 
 # Step 3: Walk-forward train, validate, backtest & save prod_models/latest.pkl
-uv run python -m prod.jobs.training.train_model --freq quarterly --save-model
+uv run python -m prod.jobs.training.train_model --freq monthly --save-model
 ```
 
 ### 2. Daily Local Jobs (Mon–Fri, IST — see `prod/jobs/crontab.example`)

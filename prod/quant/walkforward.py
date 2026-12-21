@@ -90,7 +90,7 @@ def run_stage1_oof(
     cal_cols: list[str],
     cfg: DeltaDAMConfig,
     *,
-    freq: FoldFreq = "quarterly",
+    freq: FoldFreq = "monthly",
     oof_start: dt.date = dt.date(2023, 1, 1),
 ) -> pl.DataFrame:
     """Expanding walk-forward Stage-1 OOF for Raw & Rank-Gauss branches."""
@@ -139,7 +139,7 @@ def run_stage2_oof(
     s1: pl.DataFrame,
     cfg: DeltaDAMConfig,
     *,
-    freq: FoldFreq = "quarterly",
+    freq: FoldFreq = "monthly",
     eval_start: dt.date = dt.date(2024, 1, 1),
 ) -> dict:
     """Expanding walk-forward Stage-2B (Raw + Rank-Gauss PIT-CFM -> 50/50 Mixture)."""

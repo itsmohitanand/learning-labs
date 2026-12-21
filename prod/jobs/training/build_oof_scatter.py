@@ -1,7 +1,7 @@
 """Training Job 4: Rebuild walk-forward OOF ΔDAM predictions for the dashboard scatter.
 
 Runs the same Stage-1 -> Stage-2B walk-forward as `train_model` (no MCX backtest, no model save) and writes:
-  - data/mcx/oof_predictions_<freq>.parquet  (date, y_true, mu, sd, p_win, quantiles)
+  - data/mcx/oof_predictions_<freq>.parquet  (monthly folds by default; date, y_true, mu, sd, p_win, quantiles)
   - prod/dashboard/oof_scatter.json           (committed; served by the dashboard on Hetzner)
 
 Usage:
@@ -26,7 +26,7 @@ from prod.tech.data_feeds import load_iex_bundle, load_psp_weighted_weather
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Rebuild walk-forward OOF predictions + dashboard scatter JSON")
-    ap.add_argument("--freq", choices=["weekly", "monthly", "quarterly"], default="quarterly")
+    ap.add_argument("--freq", choices=["weekly", "monthly", "quarterly"], default="monthly")
     ap.add_argument("--use-cached-s1", action="store_true", help="Reuse data/mcx/stage1_oof_<freq>.parquet")
     args = ap.parse_args()
 

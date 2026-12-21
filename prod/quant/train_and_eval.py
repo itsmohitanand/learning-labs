@@ -3,7 +3,7 @@
 Usage:
   uv run python -m prod.quant.train_and_eval --save-model
   uv run python -m prod.quant.train_and_eval --freq weekly --save-model
-  uv run python -m prod.quant.train_and_eval --freq quarterly --use-cached-s1 --save-model
+  uv run python -m prod.quant.train_and_eval --freq monthly --use-cached-s1 --save-model
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from prod.tech.data_feeds import compute_monthly_ddr_map, load_iex_bundle, load_
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="End-to-end walk-forward train & eval for MorningPulse")
-    ap.add_argument("--freq", choices=["weekly", "monthly", "quarterly"], default="quarterly", help="Calendar fold frequency")
+    ap.add_argument("--freq", choices=["weekly", "monthly", "quarterly"], default="monthly", help="Calendar fold frequency (default: monthly)")
     ap.add_argument("--use-cached-s1", action="store_true", help="Reuse cached Stage-1 OOF parquet for this fold freq")
     ap.add_argument("--save-model", action="store_true", help="Fit DeltaDAMModel on full history and save latest.pkl")
     args = ap.parse_args()
