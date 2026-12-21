@@ -243,7 +243,12 @@ class StateProvider:
 
     def _next_schedule_ist(self) -> dict:
         now = dt.datetime.now()
-        slots = [(7, 50, "Morning RTM + Weather"), (14, 5, "Official IEX DAM + GDAM"), (23, 45, "EOD Full Archive")]
+        slots = [
+            (7, 50, "Morning RTM + Weather"),
+            (14, 5, "Official IEX DAM + GDAM"),
+            (15, 10, "Official IEX DAM Catch-up"),
+            (23, 45, "EOD Full Archive"),
+        ]
         candidates = []
         for day_off in (0, 1):
             base_d = now.date() + dt.timedelta(days=day_off)
@@ -257,7 +262,7 @@ class StateProvider:
         day_lbl = "Today" if nxt_dt.date() == now.date() else "Tomorrow"
         return {
             "next_data_refresh": f"{day_lbl} {nxt_dt.strftime('%H:%M')} IST (in {h_rem}h {m_rem}m) — {nxt_desc}",
-            "schedule_ist": "07:50, 14:05, 23:45 IST (02:20, 08:35, 18:15 UTC)",
+            "schedule_ist": "07:50, 14:05, 15:10, 23:45 IST (02:20, 08:35, 09:40, 18:15 UTC)",
             "mcx_feed_sync": "Every 5 min → gs://learning-labs-mcx-feed/mcx/live_feed/",
             "orders_bucket": "gs://learning-labs-mcx-feed/orders/",
         }
