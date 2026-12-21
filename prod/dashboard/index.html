@@ -77,8 +77,10 @@
       <svg viewBox="0 0 600 180" v-if="chartPath">
         <line v-if="entryY !== null" x1="0" :y1="entryY" x2="600" :y2="entryY" stroke="#d29922" stroke-dasharray="4 4" stroke-width="1.5" />
         <path :d="chartPath" fill="none" stroke="#58a6ff" stroke-width="2" />
+        <text x="6" y="14" fill="#8b949e" font-size="11">₹{{ fmt(chartBounds?.hi) }}</text>
+        <text x="6" y="174" fill="#8b949e" font-size="11">₹{{ fmt(chartBounds?.lo) }}</text>
       </svg>
-      <div class="sub" v-else>Waiting for live ticks in raw_packets.jsonl...</div>
+      <div class="sub" v-else>{{ loaded ? 'Waiting for >= 2 live ticks...' : 'Loading live feed...' }}</div>
       <div class="sub" v-if="state.series?.last_recv">Last tick: {{ state.series.last_recv }} · Gold dashed = Entry ₹{{ fmt(state.position?.entry_px) }}</div>
     </div>
 
@@ -117,7 +119,7 @@
 <script>
 const { createApp } = Vue;
 createApp({
-  data() { return { state: {} }; },
+  data() { return { state: {}, loaded: false }; },
   computed: {
     chartBounds() {
       const pts = this.state.series?.points || [];
@@ -150,6 +152,7 @@ createApp({
       try {
         const r = await fetch('/api/state');
         this.state = await r.json();
+        this.loaded = true;
       } catch (e) { console.error(e); }
     }
   },

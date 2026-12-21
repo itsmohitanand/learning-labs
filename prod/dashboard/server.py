@@ -211,8 +211,6 @@ class StateProvider:
 
 
 def make_handler(provider: StateProvider):
-    html_bytes = (DASHBOARD_DIR / "index.html").read_bytes()
-
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             if self.path.startswith("/api/state"):
@@ -225,8 +223,9 @@ def make_handler(provider: StateProvider):
                 return
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(html_bytes)
+            self.wfile.write((DASHBOARD_DIR / "index.html").read_bytes())
 
         def log_message(self, format: str, *args: object) -> None:
             return
@@ -242,6 +241,7 @@ def main() -> int:
     args = ap.parse_args()
 
     provider = StateProvider(security_id=args.security_id)
+    provider.get_state()  # warm up DhanExCom & cache before first browser request
     srv = ThreadingHTTPServer((args.host, args.port), make_handler(provider))
     print(f"Dashboard running at http://{args.host}:{args.port} (Ctrl+C to stop)", flush=True)
     try:
