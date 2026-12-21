@@ -13,8 +13,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
+import hmac
 import json
+import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,7 +27,7 @@ import polars as pl
 
 from prod.tech.config import DATA_DIR, IEX_DIR, PROD_REPORTS_DIR
 from prod.tech.costs import CONTRACT, exact_leg_fees_rs
-from prod.tech.excom import DhanExCom, ExComError
+from prod.tech.excom import DhanExCom, _load_dotenv
 
 DASHBOARD_DIR = Path(__file__).resolve().parent
 FRONT_SECURITY_ID = "584325"  # ELECDMBL-30Dec2026-FUT
@@ -210,9 +213,30 @@ class StateProvider:
         }
 
 
-def make_handler(provider: StateProvider):
+def make_handler(provider: StateProvider, auth_user: str | None = None, auth_pass: str | None = None):
+    expected_b64 = (
+        base64.b64encode(f"{auth_user}:{auth_pass}".encode("utf-8")).decode("ascii")
+        if auth_user and auth_pass
+        else None
+    )
+
     class Handler(BaseHTTPRequestHandler):
+        def _authorized(self) -> bool:
+            if not expected_b64:
+                return True
+            hdr = self.headers.get("Authorization", "")
+            if not hdr.startswith("Basic "):
+                return False
+            return hmac.compare_digest(hdr[6:].strip(), expected_b64)
+
         def do_GET(self) -> None:
+            if not self._authorized():
+                self.send_response(401)
+                self.send_header("WWW-Authenticate", 'Basic realm="MorningPulse"')
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                self.wfile.write(b"Authentication required")
+                return
             if self.path.startswith("/api/state"):
                 payload = json.dumps(provider.get_state()).encode("utf-8")
                 self.send_response(200)
@@ -240,10 +264,14 @@ def main() -> int:
     ap.add_argument("--security-id", default=FRONT_SECURITY_ID)
     args = ap.parse_args()
 
+    _load_dotenv()
+    auth_user = os.environ.get("DASHBOARD_USER", "").strip() or None
+    auth_pass = os.environ.get("DASHBOARD_PASS", "").strip() or None
     provider = StateProvider(security_id=args.security_id)
     provider.get_state()  # warm up DhanExCom & cache before first browser request
-    srv = ThreadingHTTPServer((args.host, args.port), make_handler(provider))
-    print(f"Dashboard running at http://{args.host}:{args.port} (Ctrl+C to stop)", flush=True)
+    srv = ThreadingHTTPServer((args.host, args.port), make_handler(provider, auth_user, auth_pass))
+    auth_msg = f"BasicAuth user={auth_user}" if (auth_user and auth_pass) else "NO AUTH"
+    print(f"Dashboard running at http://{args.host}:{args.port} ({auth_msg}) (Ctrl+C to stop)", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
