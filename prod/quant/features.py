@@ -14,9 +14,36 @@ import polars as pl
 
 WEATHER_COLS: list[str] = ["df_cdd24_d1", "df_hdd18_d1", "df_wind_d1", "wx_t2m_rev17"]
 
+INDIA_HOLIDAYS: frozenset[dt.date] = frozenset({
+    # 2022
+    dt.date(2022, 1, 26), dt.date(2022, 3, 18), dt.date(2022, 4, 15), dt.date(2022, 5, 1),
+    dt.date(2022, 5, 3), dt.date(2022, 8, 15), dt.date(2022, 10, 2), dt.date(2022, 10, 5),
+    dt.date(2022, 10, 24), dt.date(2022, 11, 8), dt.date(2022, 12, 25),
+    # 2023
+    dt.date(2023, 1, 26), dt.date(2023, 3, 8), dt.date(2023, 4, 7), dt.date(2023, 4, 22),
+    dt.date(2023, 5, 1), dt.date(2023, 8, 15), dt.date(2023, 10, 2), dt.date(2023, 10, 24),
+    dt.date(2023, 11, 12), dt.date(2023, 11, 27), dt.date(2023, 12, 25),
+    # 2024
+    dt.date(2024, 1, 26), dt.date(2024, 3, 25), dt.date(2024, 3, 29), dt.date(2024, 4, 11),
+    dt.date(2024, 5, 1), dt.date(2024, 8, 15), dt.date(2024, 10, 2), dt.date(2024, 10, 12),
+    dt.date(2024, 10, 31), dt.date(2024, 11, 1), dt.date(2024, 11, 15), dt.date(2024, 12, 25),
+    # 2025
+    dt.date(2025, 1, 26), dt.date(2025, 3, 14), dt.date(2025, 3, 31), dt.date(2025, 4, 18),
+    dt.date(2025, 5, 1), dt.date(2025, 8, 15), dt.date(2025, 10, 2), dt.date(2025, 10, 20),
+    dt.date(2025, 10, 21), dt.date(2025, 11, 5), dt.date(2025, 12, 25),
+    # 2026
+    dt.date(2026, 1, 26), dt.date(2026, 3, 4), dt.date(2026, 3, 21), dt.date(2026, 4, 3),
+    dt.date(2026, 5, 1), dt.date(2026, 8, 15), dt.date(2026, 10, 2), dt.date(2026, 10, 20),
+    dt.date(2026, 11, 8), dt.date(2026, 11, 24), dt.date(2026, 12, 25),
+    # 2027
+    dt.date(2027, 1, 26), dt.date(2027, 3, 22), dt.date(2027, 3, 26), dt.date(2027, 5, 1),
+    dt.date(2027, 8, 15), dt.date(2027, 10, 2), dt.date(2027, 10, 29), dt.date(2027, 12, 25),
+})
+
 CALENDAR_COLS: list[str] = [
     "dow_next_1", "dow_next_2", "dow_next_3", "dow_next_4", "dow_next_5", "dow_next_6",
-    "next_is_sat", "next_is_sun", "t_is_sat", "t_is_sun", "sin_doy", "cos_doy",
+    "next_is_sat", "next_is_sun", "t_is_sat", "t_is_sun",
+    "t_is_holiday", "next_is_holiday", "sin_doy", "cos_doy",
 ]
 
 FEATURE_COLS_53: list[str] = CALENDAR_COLS + [
@@ -191,6 +218,8 @@ def build_feature_table(
         ((pl.col("date") + pl.duration(days=1)).dt.weekday() == 7).cast(pl.Float64).alias("next_is_sun"),
         (pl.col("date").dt.weekday() == 6).cast(pl.Float64).alias("t_is_sat"),
         (pl.col("date").dt.weekday() == 7).cast(pl.Float64).alias("t_is_sun"),
+        pl.col("date").is_in(sorted(INDIA_HOLIDAYS)).cast(pl.Float64).alias("t_is_holiday"),
+        (pl.col("date") + pl.duration(days=1)).is_in(sorted(INDIA_HOLIDAYS)).cast(pl.Float64).alias("next_is_holiday"),
     ).with_columns(
         pl.col("dam_chg_1d").rolling_std(window_size=14, min_samples=5).fill_null(500.0).alias("vol14_ddam"),
         (2.0 * np.pi * pl.col("doy_next") / 365.25).sin().alias("sin_doy"),

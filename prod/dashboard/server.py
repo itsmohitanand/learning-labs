@@ -105,18 +105,26 @@ class StateProvider:
             return {}
         today = dt.date.today()
         dam = pl.read_parquet(dam_path).sort("date")
-        dec = dam.filter((pl.col("date").dt.year() == today.year) & (pl.col("date").dt.month() == today.month))
+        dec = dam.filter((pl.col("date").dt.year() == today.year) & (pl.col("date").dt.month() == today.month) & (pl.col("date") <= today))
         if dec.is_empty():
             return {}
         mcv_sum = float(dec["mcv_mwh"].sum())
         ddr = float((dec["mcp_rs_mwh"] * dec["mcv_mwh"]).sum() / mcv_sum) if mcv_sum > 0 else 0.0
+        today_row = dam.filter(pl.col("date") == today)
+        next_row = dam.filter(pl.col("date") == today + dt.timedelta(days=1))
+        today_mcp = float(today_row["mcp_rs_mwh"][0]) if not today_row.is_empty() else float(dec["mcp_rs_mwh"][-1])
+        next_mcp = float(next_row["mcp_rs_mwh"][0]) if not next_row.is_empty() else None
+        actual_ddam = round(next_mcp - today_mcp, 2) if next_mcp is not None else None
         return {
             "days_locked": dec.height,
             "latest_dam_date": dec["date"][-1].isoformat(),
-            "latest_dam_mcp": round(float(dec["mcp_rs_mwh"][-1]), 2),
+            "latest_dam_mcp": round(today_mcp, 2),
             "mtd_ddr": round(ddr, 2),
             "mcv_sum": mcv_sum,
             "avg_mcv": round(float(dec["mcv_mwh"].mean()), 1),
+            "next_dam_date": (today + dt.timedelta(days=1)).isoformat(),
+            "next_dam_mcp": round(next_mcp, 2) if next_mcp is not None else None,
+            "actual_delta_dam": actual_ddam,
         }
 
     def _live_series(self, entry_px: float | None, side: int, lots: int) -> dict:
@@ -164,13 +172,13 @@ class StateProvider:
             return json.loads(sig_path.read_text(encoding="utf-8"))
         return {
             "trade_date": today_str,
-            "model": "DeltaDAM_RawCFM_v1 (EW 730d)",
-            "mu_nov_cutoff": -113.1,
-            "p_win_nov_cutoff": 0.671,
-            "score_nov_cutoff": 75.9,
-            "mu_latest": -100.0,
-            "p_win_latest": 0.647,
-            "score_latest": 64.7,
+            "model": "DeltaDAM_RawCFM_v1 (EW 730d, Holiday_55f)",
+            "mu_nov_cutoff": -178.5,
+            "p_win_nov_cutoff": 0.780,
+            "score_nov_cutoff": 139.3,
+            "mu_latest": -154.3,
+            "p_win_latest": 0.736,
+            "score_latest": 113.6,
             "rule": "Monthly v2 (>=65)",
             "exit_rule": "Hold through tonight; re-check tomorrow 10:00 IST (exit 10:00 if >=65 LONG, keep if >=65 SHORT, else Close(t+1)).",
         }

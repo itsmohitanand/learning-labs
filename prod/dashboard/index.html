@@ -125,6 +125,16 @@
             <tr><th>Latest DAM ({{ state.ddr?.latest_dam_date }})</th><td>₹{{ fmt(state.ddr?.latest_dam_mcp) }}/MWh</td></tr>
             <tr><th>Market Implied Rem 10d</th><td>₹{{ fmt(state.ddr?.implied_rem_dam) }}/MWh</td></tr>
             <tr><th>Model Exp Next DAM</th><td>₹{{ fmt((state.ddr?.latest_dam_mcp || 0) + (state.signal?.mu_nov_cutoff || 0)) }}/MWh</td></tr>
+            <tr>
+              <th>Actual ΔDAM ({{ state.ddr?.next_dam_date }})</th>
+              <td>
+                <template v-if="state.ddr?.actual_delta_dam !== null && state.ddr?.actual_delta_dam !== undefined">
+                  <span :class="state.ddr.actual_delta_dam < 0 ? 'neg' : 'pos'"><strong>{{ sign(state.ddr.actual_delta_dam) }}₹{{ fmt(Math.abs(state.ddr.actual_delta_dam)) }}/MWh</strong></span>
+                  <span class="muted"> (₹{{ fmt(state.ddr.next_dam_mcp) }})</span>
+                </template>
+                <span v-else class="muted">Pending (~13:00–14:00 IST)</span>
+              </td>
+            </tr>
             <tr><th>Rule</th><td>{{ state.signal?.rule }}</td></tr>
           </tbody>
         </table>
