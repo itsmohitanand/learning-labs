@@ -12,15 +12,6 @@ def qtr_label(d: dt.date) -> str:
     return f"{d.year}-Q{(d.month - 1) // 3 + 1}"
 
 
-def qtr_bounds(label: str) -> tuple[dt.date, dt.date]:
-    yr = int(label[:4])
-    q = int(label[-1])
-    m0 = (q - 1) * 3 + 1
-    start = dt.date(yr, m0, 1)
-    end = dt.date(yr, 12, 31) if q == 4 else dt.date(yr, m0 + 3, 1) - dt.timedelta(days=1)
-    return start, end
-
-
 def per_day_crps(samples: np.ndarray, y_true: np.ndarray) -> np.ndarray:
     """Exact empirical CRPS per observation via sorted-sample identity `O(M log M)`."""
     n, m = samples.shape

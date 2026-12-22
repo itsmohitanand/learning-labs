@@ -162,14 +162,3 @@ class PaperExecutionEngine(ExecutionEngine):
         return fill
 
 
-class BrokerAdapter(ExecutionEngine):
-    """Placeholder live broker adapter (wire Zerodha Kite / Upstox / MCX API here)."""
-
-    def __init__(self, broker_name: str = "UNCONFIGURED") -> None:
-        self.broker_name = broker_name
-
-    def submit(self, intent: OrderIntent, bid_px: float, ask_px: float) -> Fill:
-        raise NotImplementedError(
-            f"Live broker adapter '{self.broker_name}' is not wired yet. "
-            "Use PaperExecutionEngine until live OMS credentials and order reconciliation are tested."
-        )

@@ -31,10 +31,6 @@ class PredictionDistribution:
         pp = self.p_pos
         return np.maximum(pp, 1.0 - pp)
 
-    @property
-    def z_score(self) -> np.ndarray:
-        return self.mean / (self.std + 1e-6)
-
     def quantiles(self, q: list[float] | tuple[float, ...]) -> np.ndarray:
         """Return percentiles `q` (in 0..100) with shape `(len(q), N)`."""
         return np.percentile(self.samples, q, axis=1)

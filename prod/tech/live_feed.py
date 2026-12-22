@@ -37,13 +37,45 @@ def compact_and_upload(jsonl_path: Path, out_dir: Path, bucket: str, gcs_prefix:
     return counts
 
 
+STALL_SEC = 120.0          # no packet for this long during market hours -> force reconnect
+CLOSE_TIMEOUT_SEC = 3.0    # never block on a dead socket's close handshake
+DAY_END = dt.time(23, 55)
+
+
+def market_open(now: dt.datetime) -> bool:
+    """MCX ELECDMBL session: Mon-Fri 09:00-23:30 IST (process runs with TZ=Asia/Kolkata)."""
+    return now.weekday() < 5 and dt.time(9, 0) <= now.time() < dt.time(23, 30)
+
+
+def close_quietly(feed: MarketFeed) -> None:
+    """Close the websocket with a hard timeout, then abort the transport (dead sockets hung ~5 min before)."""
+    feed._running = False
+    try:
+        feed.loop.run_until_complete(asyncio.wait_for(feed.disconnect(), timeout=CLOSE_TIMEOUT_SEC))
+    except Exception:
+        pass
+    finally:
+        transport = getattr(getattr(feed, "ws", None), "transport", None)
+        if transport is not None:
+            transport.abort()
+        try:  # MarketFeed makes a new event loop per instance: cancel its tasks and close it (no leak per reconnect)
+            pending = asyncio.all_tasks(feed.loop)
+            for task in pending:
+                task.cancel()
+            if pending:
+                feed.loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            feed.loop.close()
+        except Exception:
+            pass
+
+
 def run_live_feed(
     bucket: str = "learning-labs-mcx-feed",
     gcs_prefix: str = "mcx/live_feed",
     sync_interval_sec: float = 300.0,
     max_seconds: float = 0.0,
 ) -> int:
-    """Subscribe to all active ELECDMBL-*-FUT contracts and record ticks until 23:55 IST or max_seconds."""
+    """Subscribe to all active ELECDMBL-*-FUT contracts and record ticks until 23:55 IST (then roll to the next day)."""
     _load_dotenv()
     scrips = load_elecdmbl_scrips(refresh=True)
     instruments = [(MarketFeed.MCX, sid, MarketFeed.Full) for sid in scrips]
@@ -94,39 +126,50 @@ def run_live_feed(
         flush()
 
     backoff = 5.0
-    while not stop_requested and dt.datetime.now().time() < dt.time(23, 55):
+    while not stop_requested and dt.datetime.now().time() < DAY_END:
         if max_seconds > 0 and time.monotonic() - t_start >= max_seconds:
             break
         feed = None
         try:
-            _load_dotenv(override=True)
+            _load_dotenv(override=True)  # pick up a renewed DHAN_ACCESS_TOKEN on every (re)connect
             ctx = DhanContext(os.environ["DHAN_CLIENT_ID"].strip(), os.environ["DHAN_ACCESS_TOKEN"].strip())
             feed = MarketFeed(ctx, instruments, version="v2")
             feed.run_forever()
+            print(f"[{dt.datetime.now().isoformat(timespec='seconds')}] Feed connected", flush=True)
             backoff = 5.0
-            while not stop_requested and dt.datetime.now().time() < dt.time(23, 55):
+            last_msg = time.monotonic()
+            while not stop_requested and dt.datetime.now().time() < DAY_END:
                 if max_seconds > 0 and time.monotonic() - t_start >= max_seconds:
                     break
                 try:
                     msg = feed.loop.run_until_complete(asyncio.wait_for(feed.get_instrument_data(), timeout=2.0))
                 except asyncio.TimeoutError:
                     flush()
+                    if market_open(dt.datetime.now()) and time.monotonic() - last_msg > STALL_SEC:
+                        raise RuntimeError(f"no packets for {STALL_SEC:.0f}s during market hours (stalled socket)")
                     continue
                 if msg:
+                    last_msg = time.monotonic()
                     record_msg(msg)
         except KeyboardInterrupt:
             break
         except Exception as exc:
+            print(f"[{dt.datetime.now().isoformat(timespec='seconds')}] Feed disconnected ({exc}); reconnecting in {backoff:.0f}s...", flush=True)
+            if feed is not None:
+                close_quietly(feed)
+                feed = None
             flush(force=True)
-            print(f"Feed disconnected ({exc}); reconnecting in {backoff:.0f}s...", flush=True)
             time.sleep(backoff)
             backoff = min(backoff * 2.0, 60.0)
         finally:
             if feed is not None:
-                try:
-                    feed.close_connection()
-                except Exception:
-                    pass
+                close_quietly(feed)
 
     flush(force=True)
+    # Day rollover: wait for midnight, then exit once so systemd starts a fresh process for the new day's files
+    # (exiting at 23:55 made Restart=always respawn it every 10 s until 00:00).
+    if not stop_requested and max_seconds <= 0:
+        resume = dt.datetime.combine(dt.date.today() + dt.timedelta(days=1), dt.time(0, 0, 30))
+        while not stop_requested and dt.datetime.now() < resume:
+            time.sleep(5.0)
     return 0

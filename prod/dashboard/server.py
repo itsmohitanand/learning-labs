@@ -28,6 +28,7 @@ import polars as pl
 from prod.tech.config import DATA_DIR, IEX_DIR, PROD_REPORTS_DIR
 from prod.tech.costs import CONTRACT, exact_leg_fees_rs
 from prod.tech.excom import DhanExCom, _load_dotenv
+from prod.tech.pnl_log import TRADES_PATH, candle_closes, feed_mids, fill_mark_gaps, month_pnl_curve, refresh_trade_log
 from prod.tech.gcs_sync import INPUT_FILES, SYNC_STATUS_PATH, inspect_input_file, sync_all_inputs
 
 DASHBOARD_DIR = Path(__file__).resolve().parent
@@ -44,6 +45,11 @@ class StateProvider:
         self._last_dhan_ts: float = 0.0
         self._dhan_cache: dict = {}
         self._live_pts: list[dict] = []
+        self._pnl_trades: pl.DataFrame | None = None
+        self._pnl_ts: float = 0.0
+        self._pnl_sig: tuple | None = None
+        self._pnl_refreshing = False
+        self._pnl_error: str | None = None
 
     def _get_excom(self) -> DhanExCom:
         if self._excom is None:
@@ -80,8 +86,12 @@ class StateProvider:
                     "orders": orders,
                 }
                 if q.mid > 0:
+                    now_dt = dt.datetime.now()
+                    if self._live_pts and self._live_pts[-1]["dt"][:10] != now_dt.date().isoformat():
+                        self._live_pts = []  # new trading day: never carry yesterday's points into today's chart
                     self._live_pts.append({
-                        "ts": dt.datetime.now().strftime("%H:%M:%S"),
+                        "dt": now_dt.isoformat(timespec="seconds"),
+                        "ts": now_dt.strftime("%H:%M:%S"),
                         "px": round(q.mid, 2),
                         "ltp": q.ltp,
                         "bid": q.bid,
@@ -127,67 +137,80 @@ class StateProvider:
             "actual_delta_dam": actual_ddam,
         }
 
+    def _feed_points_today(self) -> list[dict]:
+        """Front-contract L1 points from today's raw feed, parsed incrementally (only bytes appended since last call).
+
+        The old code re-parsed the whole NDJSON (~130 MB by the evening) on every 2.5 s poll.
+        """
+        today_str = dt.date.today().isoformat()
+        path = DATA_DIR / "mcx" / "live_feed" / today_str / "raw_packets.jsonl"
+        fc = getattr(self, "_feed_cache", None)
+        if fc is None or fc["date"] != today_str:
+            fc = {"date": today_str, "offset": 0, "pts": [], "total": 0}
+            self._feed_cache = fc
+        if not path.exists():
+            return fc["pts"]
+        size = path.stat().st_size
+        if size < fc["offset"]:  # file was replaced: start over
+            fc.update(offset=0, pts=[], total=0)
+        if size > fc["offset"]:
+            with path.open("rb") as fh:
+                fh.seek(fc["offset"])
+                chunk = fh.read(size - fc["offset"])
+            end = chunk.rfind(b"\n") + 1  # only complete lines; the rest is read next time
+            for line in chunk[:end].splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    r = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if str(r.get("security_id", "")) != self.security_id:
+                    continue
+                ltp = float(r.get("LTP", 0) or 0)
+                depth = r.get("depth") or []
+                bid = float(depth[0].get("bid_price", 0) or 0) if depth else 0.0
+                ask = float(depth[0].get("ask_price", 0) or 0) if depth else 0.0
+                px = 0.5 * (bid + ask) if (bid > 0 and ask > 0) else ltp
+                fc["total"] += 1
+                if px > 0:
+                    rts = str(r.get("recv_ts") or "")
+                    fc["pts"].append({"dt": rts[:19], "ts": rts[11:19], "px": round(px, 2), "ltp": ltp, "bid": bid, "ask": ask})
+            fc["offset"] += end
+        return fc["pts"]
+
     def _live_series(self, entry_px: float | None, side: int, lots: int) -> dict:
         today_str = dt.date.today().isoformat()
-        jsonl_path = DATA_DIR / "mcx" / "live_feed" / today_str / "raw_packets.jsonl"
-        if not jsonl_path.exists():
-            return {"points": [], "packet_count": 0, "last_recv": None}
-        pts: list[dict] = []
-        total = 0
-        last_recv = None
-        for line in jsonl_path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            try:
-                r = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if str(r.get("security_id", "")) != self.security_id:
-                continue
-            total += 1
-            last_recv = r.get("recv_ts")
-            ltp = float(r.get("LTP", 0) or 0)
-            depth = r.get("depth") or []
-            bid = float(depth[0].get("bid_price", 0) or 0) if depth else 0.0
-            ask = float(depth[0].get("ask_price", 0) or 0) if depth else 0.0
-            px = 0.5 * (bid + ask) if (bid > 0 and ask > 0) else ltp
-            if px <= 0:
-                continue
-            pnl = (side * (px - entry_px) * CONTRACT.lot_mwh * max(1, lots)) if (entry_px and side != 0) else 0.0
-            pts.append({"ts": str(last_recv or "")[-12:-4], "px": round(px, 2), "ltp": ltp, "bid": bid, "ask": ask, "pnl": round(pnl, 1)})
-        for lp in self._live_pts:
-            if not pts or lp["ts"] >= pts[-1]["ts"]:
-                pnl = (side * (lp["px"] - entry_px) * CONTRACT.lot_mwh * max(1, lots)) if (entry_px and side != 0) else 0.0
-                pts.append({**lp, "pnl": round(pnl, 1)})
-                last_recv = lp["ts"]
+        with self._lock:
+            feed_pts = list(self._feed_points_today())
+            live = [p for p in self._live_pts if p["dt"].startswith(today_str)]
+        last_dt = feed_pts[-1]["dt"] if feed_pts else ""
+        pts = feed_pts + [p for p in live if p["dt"] > last_dt]
+        total = getattr(self, "_feed_cache", {}).get("total", 0)
+        last_recv = pts[-1]["ts"] if pts else None
+
+        def pnl(px: float) -> float:
+            return round(side * (px - entry_px) * CONTRACT.lot_mwh * max(1, lots), 1) if (entry_px and side != 0) else 0.0
+
         if len(pts) > 180:
             step = max(1, len(pts) // 180)
-            pts = pts[::step]
-        return {"points": pts, "packet_count": total, "last_recv": last_recv}
+            pts = pts[::step] + ([pts[-1]] if (len(pts) - 1) % step else [])
+        return {"points": [{**p, "pnl": pnl(p["px"])} for p in pts], "packet_count": total, "last_recv": last_recv}
+
+    SIGNAL_RULE = "MorningPulse (|μ|·P >= 190)"
+    SIGNAL_EXIT_RULE = (
+        "Hold through tonight; re-check tomorrow 10:00 IST (exit 10:00 if |μ|·P>=190 disagrees, "
+        "keep if >=190 agrees, else Close(t+1))."
+    )
 
     def _signal_info(self) -> dict:
+        """Today's MorningPulse signal file, or a PENDING stub (never stale numbers) before the 10:00 IST run."""
         today_str = dt.date.today().isoformat()
         sig_path = PROD_REPORTS_DIR / f"signal_{today_str}.json"
+        base = {"rule": self.SIGNAL_RULE, "exit_rule": self.SIGNAL_EXIT_RULE}
         if sig_path.exists():
-            return json.loads(sig_path.read_text(encoding="utf-8"))
-        return {
-            "trade_date": today_str,
-            "model": "DeltaDAMCFM (50/50, EW 730d, Holiday_55f)",
-            "mu_nov_cutoff": -178.5,
-            "p_win_nov_cutoff": 0.780,
-            "score_nov_cutoff": 139.3,
-            "mu_latest": -152.7,
-            "p_win_latest": 0.751,
-            "score_latest": 114.6,
-            "quantiles": {"p05": -631.8, "p10": -478.0, "p25": -288.4, "p50": -133.9, "p75": 0.0, "p90": 146.7, "p95": 285.6},
-            "dist_hist": {
-                "edges": [-1600.0, -1500.0, -1400.0, -1300.0, -1200.0, -1100.0, -1000.0, -900.0, -800.0, -700.0, -600.0, -500.0, -400.0, -300.0, -200.0, -100.0, 0.0, 100.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0, 800.0, 900.0, 1000.0, 1100.0, 1200.0],
-                "probs": [0.00547, 0.00117, 0.00156, 0.00078, 0.00234, 0.00352, 0.00234, 0.00703, 0.01562, 0.01641, 0.03242, 0.05859, 0.08789, 0.14062, 0.19336, 0.17461, 0.11563, 0.06484, 0.03047, 0.01719, 0.01094, 0.00664, 0.00352, 0.00273, 0.0, 0.00117, 0.00117, 0.00195],
-                "n_samples": 2560,
-            },
-            "rule": "MorningPulse (|μ|·P >= 190)",
-            "exit_rule": "Hold through tonight; re-check tomorrow 10:00 IST (exit 10:00 if |μ|·P>=190 disagrees, keep if >=190 agrees, else Close(t+1)).",
-        }
+            return {**base, **json.loads(sig_path.read_text(encoding="utf-8"))}
+        return {**base, "trade_date": today_str, "status": "PENDING", "mu_rs_mwh": None}
 
     def get_state(self) -> dict:
         dhan = self._dhan_snapshot()
@@ -245,6 +268,7 @@ class StateProvider:
             "signal": sig,
             "overnight_jump": self._overnight_jump_state(q),
             "oof_scatter": self._oof_scatter(),
+            "pnl": self._pnl_state(dhan, q),
             "series": series,
             "data_tab": data_tab,
         }
@@ -295,6 +319,80 @@ class StateProvider:
         pts.sort(key=lambda p: p["d"])
         self._oof_cache = (key, pts)
         return pts
+
+    PNL_REFRESH_SEC = 300.0
+
+    def _refresh_pnl(self) -> None:
+        try:
+            self._pnl_trades = refresh_trade_log(DhanExCom())  # own client: runs off the request thread
+            self._pnl_error = None
+        except Exception as exc:
+            self._pnl_error = str(exc)
+        finally:
+            self._pnl_ts = time.monotonic()
+            self._pnl_refreshing = False
+
+    CANDLE_REFRESH_SEC = 60.0
+
+    def _refresh_candles(self, sids: set[str], m0: dt.date, today: dt.date) -> None:
+        try:
+            self._candles = (tuple(sorted(sids)), m0, candle_closes(DhanExCom()._client, sids, m0, today))
+        except Exception as exc:
+            print(f"[dashboard] candle refresh failed: {exc}", flush=True)
+        finally:
+            self._candles_ts = time.monotonic()
+            self._candles_refreshing = False
+
+    def _candle_marks(self, sids: set[str], m0: dt.date, today: dt.date) -> pl.DataFrame:
+        """Dhan 1-min candle closes for this month, refreshed every minute off the request thread."""
+        cached = getattr(self, "_candles", None)
+        fresh = cached is not None and cached[0] == tuple(sorted(sids)) and cached[1] == m0
+        if (not fresh or time.monotonic() - getattr(self, "_candles_ts", 0.0) > self.CANDLE_REFRESH_SEC) \
+                and sids and not getattr(self, "_candles_refreshing", False):
+            self._candles_refreshing = True
+            threading.Thread(target=self._refresh_candles, args=(set(sids), m0, today), daemon=True).start()
+        return cached[2] if fresh else pl.DataFrame(schema={"security_id": pl.String, "ts": pl.Datetime("us"), "mid": pl.Float64})
+
+    def _month_mids(self, sids: set[str]) -> pl.DataFrame:
+        """1-min mids for this month: live-feed parquets (cached on file mtimes) + in-memory quotes, gaps filled by candles."""
+        today = dt.date.today()
+        m0 = today.replace(day=1)
+        root = DATA_DIR / "mcx" / "live_feed"
+        files = sorted(f for f in root.glob("*/*.parquet") if f.parent.name >= m0.isoformat())
+        key = (tuple(sorted(sids)), tuple((str(f), f.stat().st_mtime) for f in files))
+        cached = getattr(self, "_mids_cache", None)
+        if not cached or cached[0] != key:
+            cached = (key, feed_mids(root, m0, today, sids))
+            self._mids_cache = cached
+        mids = cached[1]
+        if self.security_id in sids and self._live_pts:
+            live = pl.DataFrame({
+                "security_id": [self.security_id] * len(self._live_pts),
+                "ts": [dt.datetime.fromisoformat(p["dt"]) for p in self._live_pts],
+                "mid": [float(p["px"]) for p in self._live_pts],
+            }, schema={"security_id": pl.String, "ts": pl.Datetime("us"), "mid": pl.Float64})
+            mids = pl.concat([mids, live]).unique(subset=["security_id", "ts"], keep="last").sort("ts")
+        # minutes with no recorded tick (feed not running here, websocket gaps) fall back to Dhan's 1-min candle close
+        return fill_mark_gaps(mids, self._candle_marks(sids, m0, today))
+
+    def _pnl_state(self, dhan: dict, quote: dict) -> dict:
+        """Month-to-date live PnL curve (starts afresh on the 1st; realised stays after a position is closed)."""
+        sig = (
+            tuple(sorted((str(p.get("securityId")), int(p.get("netQty", 0))) for p in dhan.get("positions") or [])),
+            len(dhan.get("orders") or []),
+        )
+        stale = (time.monotonic() - self._pnl_ts) > self.PNL_REFRESH_SEC or sig != self._pnl_sig
+        if stale and dhan.get("ok") and not self._pnl_refreshing:
+            self._pnl_refreshing = True
+            self._pnl_sig = sig
+            threading.Thread(target=self._refresh_pnl, daemon=True).start()
+        trades = self._pnl_trades
+        if trades is None:
+            trades = pl.read_parquet(TRADES_PATH) if TRADES_PATH.exists() else pl.DataFrame()
+        sids = set(trades["securityId"].cast(pl.String).unique().to_list()) if not trades.is_empty() else set()
+        marks = {str(quote["security_id"]): float(quote["mid"])} if quote.get("security_id") and quote.get("mid") else {}
+        curve = month_pnl_curve(trades, self._month_mids(sids), dt.datetime.now(), marks)
+        return {**curve, "error": self._pnl_error}
 
     def _overnight_jump_state(self, quote: dict) -> dict:
         oj_path = PROD_REPORTS_DIR / "oj_state.json"

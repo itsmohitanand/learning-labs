@@ -168,13 +168,6 @@ class DeltaDAMModel:
         ]
         return PredictionDistribution(samples=np.concatenate(all_samps, axis=1))
 
-    @staticmethod
-    def default_branches() -> list[tuple[str, TargetTransform]]:
-        return [
-            ("raw", IdentityTransform()),
-            ("rank_gauss", RankGaussTransform()),
-        ]
-
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("wb") as fh:

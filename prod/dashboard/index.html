@@ -77,8 +77,9 @@
       <div class="card">
         <div class="label">Expected ΔDAM (EW 730d)</div>
         <div class="val">
-          <span :class="(state.signal?.mu_rs_mwh ?? state.signal?.mu_nov_cutoff ?? 0) < 0 ? 'neg' : 'pos'">
-            {{ sign(state.signal?.mu_rs_mwh ?? state.signal?.mu_nov_cutoff) }}₹{{ fmt(Math.abs(state.signal?.mu_rs_mwh ?? state.signal?.mu_nov_cutoff ?? 0)) }}/MWh
+          <span v-if="state.signal?.mu_rs_mwh == null" class="muted">Pending (10:00 IST)</span>
+          <span v-else :class="state.signal.mu_rs_mwh < 0 ? 'neg' : 'pos'">
+            {{ sign(state.signal.mu_rs_mwh) }}₹{{ fmt(Math.abs(state.signal.mu_rs_mwh)) }}/MWh
           </span>
           <span v-if="state.ddr?.actual_delta_dam !== null && state.ddr?.actual_delta_dam !== undefined"
                 style="font-size:13px; font-weight:600; margin-left:6px;"
@@ -87,12 +88,69 @@
           </span>
         </div>
         <div class="sub">
-          |μ|·P={{ state.signal?.joint_score ?? state.signal?.score_latest }}
-          ({{ (((state.signal?.p_win ?? state.signal?.p_win_latest ?? 0) * 100)).toFixed(1) }}%)
-          <template v-if="state.signal?.score_nov_cutoff"> · Nov-cutoff={{ state.signal.score_nov_cutoff }}</template>
+          <template v-if="state.signal?.mu_rs_mwh != null">|μ|·P={{ state.signal.joint_score }} ({{ ((state.signal.p_win ?? 0) * 100).toFixed(1) }}%)</template>
           <template v-if="state.ddr?.actual_delta_dam === null || state.ddr?.actual_delta_dam === undefined"> · Actual: Pending</template>
         </div>
       </div>
+    </div>
+
+    <div class="card" v-if="state.pnl">
+      <div class="label" style="display:flex; justify-content:space-between; align-items:center;">
+        <span>Month-to-date PnL · {{ state.pnl.month }} (resets on the 1st · {{ state.pnl.n_trades }} fills)</span>
+        <span style="display:flex; gap:6px; align-items:center; text-transform:none; letter-spacing:0;">
+          <span v-if="state.pnl.error" class="warn">Dhan trade sync: {{ state.pnl.error }}</span>
+          <button class="btn" :class="{ active: pnlPreset === 'today' && !pnlZoom }" @click="setPnlPreset('today')">Today</button>
+          <button class="btn" :class="{ active: pnlPreset === '5d' && !pnlZoom }" @click="setPnlPreset('5d')">5D</button>
+          <button class="btn" :class="{ active: pnlPreset === 'mtd' && !pnlZoom }" @click="setPnlPreset('mtd')">MTD</button>
+          <button class="btn" v-if="pnlZoom" @click="setPnlPreset(pnlPreset || 'mtd')">Reset zoom</button>
+        </span>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:24px; align-items:flex-end;">
+        <div>
+          <div class="val" :class="state.pnl.net_rs >= 0 ? 'pos' : 'neg'">{{ sign(state.pnl.net_rs) }}₹{{ fmt(Math.abs(state.pnl.net_rs)) }}</div>
+          <div class="sub">Net = realised + open MTM − fees</div>
+        </div>
+        <div class="sub">Realised <strong :class="state.pnl.realised_rs >= 0 ? 'pos' : 'neg'">{{ sign(state.pnl.realised_rs) }}₹{{ fmt(Math.abs(state.pnl.realised_rs)) }}</strong></div>
+        <div class="sub">Open MTM <strong :class="state.pnl.mtm_rs >= 0 ? 'pos' : 'neg'">{{ sign(state.pnl.mtm_rs) }}₹{{ fmt(Math.abs(state.pnl.mtm_rs)) }}</strong></div>
+        <div class="sub">Fees <strong>₹{{ fmt(state.pnl.fees_rs) }}</strong></div>
+      </div>
+      <div class="sub" v-if="pnlCurve" style="margin-top:4px;">Drag across the chart to zoom into a time range · {{ pnlCurve.rangeLbl }}</div>
+      <svg v-if="pnlCurve" viewBox="0 0 820 190" style="width:100%; height:190px; margin-top:8px; cursor:crosshair;"
+           @mousedown.prevent="onPnlDown" @mousemove="onPnlMove" @mouseup="onPnlUp" @mouseleave="hoverPnlIdx = null; pnlDrag = null">
+        <rect v-if="pnlDrag && pnlDrag.x1 !== null" :x="Math.min(pnlDrag.x0, pnlDrag.x1)" y="14" :width="Math.abs(pnlDrag.x1 - pnlDrag.x0)" height="146" fill="var(--blue)" opacity="0.12" />
+        <g v-for="t in pnlCurve.yTicks" :key="'y' + t.v">
+          <line x1="64" :y1="t.y" x2="800" :y2="t.y" stroke="var(--grid)" stroke-width="1" />
+          <text x="58" :y="t.y + 4" text-anchor="end" fill="var(--muted)" font-size="10">{{ t.v }}</text>
+        </g>
+        <g v-for="t in pnlCurve.xTicks" :key="'x' + t.lbl">
+          <line :x1="t.x" y1="14" :x2="t.x" y2="160" stroke="var(--grid)" stroke-width="1" />
+          <text :x="t.x" y="176" text-anchor="middle" fill="var(--muted)" font-size="10">{{ t.lbl }}</text>
+        </g>
+        <line v-for="(sx, i) in pnlCurve.seps" :key="'s' + i" :x1="sx" y1="14" :x2="sx" y2="160" stroke="var(--muted)" stroke-width="1" stroke-dasharray="4 3" opacity="0.6" />
+        <line x1="64" :y1="pnlCurve.y0" x2="800" :y2="pnlCurve.y0" stroke="var(--muted)" stroke-dasharray="2 3" stroke-width="1" />
+        <path :d="pnlCurve.path" fill="none" stroke="var(--blue)" stroke-width="1.8" />
+        <circle v-for="(f, i) in pnlCurve.fills" :key="'f' + i" :cx="f.x" :cy="f.y" r="4.5"
+                :fill="f.side === 'BUY' ? 'var(--green)' : 'var(--red)'" stroke="var(--card)" stroke-width="1.5" />
+        <circle :cx="pnlCurve.last.x" :cy="pnlCurve.last.y" r="4" fill="var(--amber)" />
+        <g v-if="hoverPnl">
+          <line :x1="hoverPnl.x" y1="14" :x2="hoverPnl.x" y2="160" stroke="var(--muted)" stroke-width="1" />
+          <circle :cx="hoverPnl.x" :cy="hoverPnl.y" r="4" fill="var(--text)" />
+          <rect :x="hoverPnl.x > 560 ? hoverPnl.x - 236 : hoverPnl.x + 8" y="16" width="228" height="58" rx="4" fill="var(--card)" stroke="var(--border)" />
+          <text :x="(hoverPnl.x > 560 ? hoverPnl.x - 236 : hoverPnl.x + 8) + 8" y="32" fill="var(--muted)" font-size="10.5">{{ hoverPnl.tsLbl }}</text>
+          <text :x="(hoverPnl.x > 560 ? hoverPnl.x - 236 : hoverPnl.x + 8) + 8" y="49" :fill="hoverPnl.net >= 0 ? 'var(--green)' : 'var(--red)'" font-size="13" font-weight="700">Net {{ sign(hoverPnl.net) }}₹{{ fmt(Math.abs(hoverPnl.net)) }}</text>
+          <text :x="(hoverPnl.x > 560 ? hoverPnl.x - 236 : hoverPnl.x + 8) + 8" y="65" fill="var(--muted)" font-size="10">Real {{ sign(hoverPnl.real) }}₹{{ fmt(Math.abs(hoverPnl.real)) }} · MTM {{ sign(hoverPnl.mtm) }}₹{{ fmt(Math.abs(hoverPnl.mtm)) }} · Fees ₹{{ fmt(hoverPnl.fees) }}</text>
+        </g>
+      </svg>
+      <table v-if="state.pnl.events.length" style="width:100%; margin-top:6px;">
+        <thead><tr><th style="text-align:left;">Time</th><th>Side</th><th>Lots</th><th>Price</th><th>Fees</th><th>Realised</th></tr></thead>
+        <tbody>
+          <tr v-for="(e, i) in state.pnl.events.slice().reverse().slice(0, 8)" :key="i">
+            <td>{{ e.ts.replace('T', ' ') }}</td>
+            <td :class="e.side === 'BUY' ? 'pos' : 'neg'">{{ e.side }}</td><td>{{ e.lots }}</td><td>₹{{ fmt(e.px) }}</td><td>₹{{ fmt(e.fees_rs) }}</td>
+            <td :class="e.realised_rs > 0 ? 'pos' : (e.realised_rs < 0 ? 'neg' : 'muted')">{{ e.realised_rs ? (sign(e.realised_rs) + '₹' + fmt(Math.abs(e.realised_rs))) : '—' }}</td>
+          </tr>
+        </tbody>
+      </table>
     </div>
 
     <div class="grid-2">
@@ -136,7 +194,7 @@
             <tr><th>MTD DDR ({{ state.ddr?.days_locked }}d)</th><td>₹{{ fmt(state.ddr?.mtd_ddr) }}/MWh</td></tr>
             <tr><th>Latest DAM ({{ state.ddr?.latest_dam_date }})</th><td>₹{{ fmt(state.ddr?.latest_dam_mcp) }}/MWh</td></tr>
             <tr><th>Market Implied Rem 10d</th><td>₹{{ fmt(state.ddr?.implied_rem_dam) }}/MWh</td></tr>
-            <tr><th>Model Exp Next DAM</th><td>₹{{ fmt((state.ddr?.latest_dam_mcp || 0) + (state.signal?.mu_nov_cutoff || 0)) }}/MWh</td></tr>
+            <tr><th>Model Exp Next DAM</th><td>{{ state.signal?.mu_rs_mwh == null || !state.ddr?.latest_dam_mcp ? '—' : '₹' + fmt(state.ddr.latest_dam_mcp + state.signal.mu_rs_mwh) + '/MWh' }}</td></tr>
             <tr>
               <th>Actual ΔDAM ({{ state.ddr?.next_dam_date }})</th>
               <td>
@@ -368,6 +426,10 @@ createApp({
       hoverIdx: null,
       hoverBinIdx: null,
       hoverScatter: null,
+      hoverPnlIdx: null,
+      pnlZoom: null,
+      pnlPreset: 'mtd',
+      pnlDrag: null,
     };
   },
   computed: {
@@ -443,7 +505,7 @@ createApp({
       const d = this.distData;
       if (!d) return [];
       const toX = v => 44 + ((Math.min(d.hi, Math.max(d.lo, v)) - d.lo) / d.span) * 752;
-      const mu = this.state.signal?.mu_rs_mwh ?? this.state.signal?.mu_nov_cutoff;
+      const mu = this.state.signal?.mu_rs_mwh;
       const items = [
         { lbl: 'P10', v: d.q.p10, color: 'var(--muted)', dash: '3 3', w: 1.2, ty: 34 },
         { lbl: 'P25', v: d.q.p25, color: 'var(--blue)', dash: '3 3', w: 1.3, ty: 44 },
@@ -464,6 +526,120 @@ createApp({
       const d = this.distData;
       if (!d || this.hoverBinIdx === null || !d.bars[this.hoverBinIdx]) return null;
       return d.bars[this.hoverBinIdx];
+    },
+    pnlCurve() {
+      const p = this.state.pnl;
+      if (!p || !p.points || p.points.length < 2) return null;
+      const t = v => Date.parse(v), DAY = 86400e3, pad2 = n => String(n).padStart(2, '0');
+      const [yy, mm] = p.month.split('-').map(Number);
+      const mStart = new Date(yy, mm - 1, 1).getTime(), tEnd = Math.max(t(p.points[p.points.length - 1].ts), mStart + 3600e3);
+      // MCX ELECDMBL session: Mon-Fri 09:00-23:30 IST
+      const session = d => ({ s: new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9, 0).getTime(),
+                              e: new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 30).getTime(), d: new Date(d) });
+      const sessionsBetween = (a, b) => {
+        const out = [], d = new Date(a); d.setHours(0, 0, 0, 0);
+        for (; d.getTime() <= b; d.setDate(d.getDate() + 1)) {
+          if (d.getDay() === 0 || d.getDay() === 6) continue;
+          const ss = session(d), s0 = Math.max(ss.s, a), e0 = Math.min(ss.e, b);
+          if (e0 > s0) out.push({ s: s0, e: e0, d: ss.d });
+        }
+        return out;
+      };
+      const lastSessions = n => {  // the last n trading sessions that have opened (today's runs to its 23:30 close)
+        const out = [], d = new Date(); d.setHours(0, 0, 0, 0);
+        for (let k = 0; out.length < n && k < 30; k++, d.setDate(d.getDate() - 1)) {
+          if (d.getDay() === 0 || d.getDay() === 6) continue;
+          const ss = session(d);
+          if (ss.s <= Date.now()) out.unshift(ss);
+        }
+        return out;
+      };
+      let x0 = mStart, x1 = tEnd, segs = null;
+      if (this.pnlZoom) {
+        x0 = Math.max(mStart, this.pnlZoom[0]); x1 = Math.min(Math.max(tEnd, this.pnlZoom[1]), this.pnlZoom[1]);
+        if (x1 - x0 <= 7 * DAY) segs = sessionsBetween(x0, x1);
+      } else if (this.pnlPreset === 'today' || this.pnlPreset === '5d') {
+        segs = lastSessions(this.pnlPreset === 'today' ? 1 : 5).map(q => ({ ...q, s: Math.max(q.s, mStart) })).filter(q => q.e > q.s);
+      }
+      if (segs && segs.length) { x0 = segs[0].s; x1 = segs[segs.length - 1].e; } else segs = null;
+      if (x1 - x0 < 60e3) x1 = x0 + 60e3;
+      // time -> axis offset; with sessions, nights and weekends are cut out of the axis
+      let total = x1 - x0, toOff = ms => ms - x0, fromOff = o => x0 + o;
+      if (segs) {
+        let cum = 0;
+        segs.forEach(q => { q.cum = cum; cum += q.e - q.s; });
+        total = cum;
+        toOff = ms => { for (const q of segs) { if (ms < q.s) return q.cum; if (ms <= q.e) return q.cum + ms - q.s; } return total; };
+        fromOff = o => { for (const q of segs) if (o <= q.cum + (q.e - q.s)) return q.s + Math.max(0, o - q.cum); return x1; };
+      }
+      const toX = ms => 64 + (toOff(ms) / total) * 736;
+      const all = p.points.map(q => ({ ...q, ms: t(q.ts) }));
+      let firstIn = all.findIndex(q => q.ms >= x0);
+      if (firstIn < 0) firstIn = all.length;
+      const vis = all.filter(q => q.ms >= x0 && q.ms <= x1);
+      // carry the value in from before the window, except at a session start: a day begins at its first print,
+      // not at the previous night's close
+      const startsWithSession = segs && vis.length && vis[0].ms <= segs[0].e;
+      if (firstIn > 0 && !startsWithSession) vis.unshift({ ...all[firstIn - 1], ms: x0 });
+      if (!vis.length) return null;
+      const nets = vis.map(q => q.net);
+      let lo = Math.min(...nets), hi = Math.max(...nets);
+      if (!this.pnlZoom && this.pnlPreset === 'mtd') { lo = Math.min(0, lo); hi = Math.max(0, hi); }
+      if (hi - lo < 1) { hi += 250; lo -= 250; }
+      const pad = (hi - lo) * 0.12; lo -= pad; hi += pad;
+      const toY = v => 160 - ((v - lo) / (hi - lo)) * 146;
+      const pts = vis.map(q => ({ ...q, x: toX(q.ms), y: toY(q.net), tsLbl: q.ts.replace('T', ' ') }));
+      let path = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+      for (let i = 1; i < pts.length; i++) path += ` H ${pts[i].x.toFixed(1)} V ${pts[i].y.toFixed(1)}`;
+      const raw = (hi - lo) / 4, mag = Math.pow(10, Math.floor(Math.log10(Math.max(1, raw))));
+      const step = [1, 2, 5, 10].map(k => k * mag).find(sv => sv >= raw) || mag * 10;
+      const yTicks = [];
+      for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) yTicks.push({ v: Math.round(v), y: toY(v) });
+      const xTicks = [], seps = [];
+      const dayLbl = d => `${d.toLocaleString('en', { weekday: 'short' })} ${d.getDate()} ${d.toLocaleString('en', { month: 'short' })}`;
+      if (segs && segs.length > 1 && total > 20 * 3600e3) {
+        segs.forEach((q, i) => {
+          if (i > 0) seps.push(toX(q.s));
+          xTicks.push({ x: toX(q.s + (q.e - q.s) / 2), lbl: dayLbl(q.d) });
+        });
+      } else if (segs) {
+        const hStep = [0.5, 1, 2, 3].find(h => total / (h * 3600e3) <= 8) || 4;
+        segs.forEach((q, i) => {
+          if (i > 0) seps.push(toX(q.s));
+          const h0 = new Date(q.s); h0.setMinutes(h0.getMinutes() < 30 && hStep === 0.5 ? 30 : 0, 0, 0);
+          for (let ms = h0.getTime(); ms <= q.e; ms += hStep * 3600e3) {
+            if (ms < q.s) continue;
+            const d = new Date(ms);
+            xTicks.push({ x: toX(ms), lbl: `${pad2(d.getHours())}:${pad2(d.getMinutes())}` });
+          }
+        });
+      } else if (x1 - x0 > 2.5 * DAY) {
+        const days = (x1 - x0) / DAY, dStep = days > 20 ? 5 : (days > 8 ? 2 : 1);
+        const d0 = new Date(x0); d0.setHours(0, 0, 0, 0);
+        for (let ms = d0.getTime(); ms <= x1; ms += dStep * DAY) {
+          if (ms >= x0) xTicks.push({ x: toX(ms), lbl: `${new Date(ms).getDate()} ${new Date(ms).toLocaleString('en', { month: 'short' })}` });
+        }
+      } else {
+        const hStep = [1, 2, 3, 6, 12].find(h => (x1 - x0) / (h * 3600e3) <= 8) || 24;
+        const h0 = new Date(x0); h0.setMinutes(0, 0, 0);
+        for (let ms = h0.getTime(); ms <= x1; ms += hStep * 3600e3) {
+          if (ms < x0) continue;
+          const d = new Date(ms);
+          xTicks.push({ x: toX(ms), lbl: `${pad2(d.getHours())}:00` });
+        }
+      }
+      const fills = (p.events || []).map(e => ({ side: e.side, ms: t(e.ts) })).filter(f => f.ms >= x0 && f.ms <= x1).map(f => {
+        const i = pts.findIndex(q => q.ms >= f.ms);
+        return { side: f.side, x: toX(f.ms), y: (pts[i >= 0 ? i : pts.length - 1]).y };
+      });
+      const fmtD = ms => { const d = new Date(ms); return `${d.getDate()} ${d.toLocaleString('en', { month: 'short' })} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+      const rangeLbl = segs ? `${segs.length} session${segs.length > 1 ? 's' : ''} (09:00–23:30, nights/weekends hidden) · ${fmtD(x0)} → ${fmtD(x1)}` : `${fmtD(x0)} → ${fmtD(x1)}`;
+      return { pts, path, yTicks, xTicks, seps, fills, y0: toY(0), last: pts[pts.length - 1],
+               msAtX: x => fromOff(((x - 64) / 736) * total), rangeLbl };
+    },
+    hoverPnl() {
+      const c = this.pnlCurve;
+      return c && this.hoverPnlIdx !== null ? c.pts[this.hoverPnlIdx] : null;
     },
     scatterData() {
       const pts = this.state.oof_scatter || [];
@@ -490,6 +666,35 @@ createApp({
       this.theme = this.theme === 'dark' ? 'light' : 'dark';
       localStorage.setItem('mp_theme', this.theme);
       this.applyTheme();
+    },
+    pnlSvgX(ev) {
+      // map the mouse through the SVG's own transform: the viewBox is letterboxed (centred) inside the card
+      const svg = ev.currentTarget.ownerSVGElement || ev.currentTarget;
+      const pt = svg.createSVGPoint();
+      pt.x = ev.clientX; pt.y = ev.clientY;
+      const x = pt.matrixTransform(svg.getScreenCTM().inverse()).x;
+      return Math.min(800, Math.max(64, x));
+    },
+    onPnlDown(ev) { this.pnlDrag = { x0: this.pnlSvgX(ev), x1: null }; },
+    onPnlMove(ev) {
+      const c = this.pnlCurve; if (!c) return;
+      const x = this.pnlSvgX(ev);
+      if (this.pnlDrag) this.pnlDrag.x1 = x;
+      let best = 0, bd = Infinity;
+      c.pts.forEach((q, i) => { const d = Math.abs(q.x - x); if (d < bd) { bd = d; best = i; } });
+      this.hoverPnlIdx = best;
+    },
+    onPnlUp() {
+      const c = this.pnlCurve, d = this.pnlDrag;
+      this.pnlDrag = null;
+      if (!c || !d || d.x1 === null || Math.abs(d.x1 - d.x0) < 6) return;
+      this.pnlZoom = [c.msAtX(Math.min(d.x0, d.x1)), c.msAtX(Math.max(d.x0, d.x1))];
+      this.hoverPnlIdx = null;
+    },
+    setPnlPreset(k) {
+      this.pnlPreset = k;
+      this.pnlZoom = null;
+      this.hoverPnlIdx = null;
     },
     fmt(v) { return v == null || Number.isNaN(v) ? '—' : Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }); },
     sign(v) { return v > 0 ? '+' : (v < 0 ? '−' : ''); },

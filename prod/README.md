@@ -25,7 +25,7 @@ prod/
 │   ├── push_model.sh          # Copy gitignored prod_models/latest.pkl to Hetzner (run after each retrain)
 │   └── ...
 ├── jobs/                      # Thin CLI entrypoints only (all logic lives in modules)
-│   ├── crontab.example        # Mon-Fri 10:00/12:00/14:00 IST + quarterly offline retrain
+│   ├── crontab.example        # Mon-Fri 10:00/12:00/14:00 IST + monthly (1st) month-aligned retrain
 │   ├── training/              # download_training_data.py, build_training_dataset.py, train_model.py
 │   └── local/                 # job_1000_morning_entry, job_1200_auction_check, job_1400_dam_refresh,
 │                              # job_dhan_token_refresh, job_live_mcx_feed, job_refresh_all_data, job_sync_inputs_gcs
@@ -77,6 +77,17 @@ uv run python -m prod.jobs.local.job_1200_auction_check
 # 14:00 / 15:10 IST — Refresh printed DAM/RTM/GDAM, score yesterday's blind forecast, log info S1 drift
 uv run python -m prod.jobs.local.job_1400_dam_refresh --fetch
 ```
+
+### Live PnL log (dashboard "Cumulative PnL")
+- Every ELECDMBL fill (Dhan trade history + today's trade book, with itemised charges) is kept in
+  `data/prod_runs/live_trades.parquet`; the dashboard refreshes it every 5 min (or when position / order count changes)
+  and shows cumulative net = FIFO realised + open MTM − fees, which persists after a position is closed.
+- Manual snapshot: `uv run python -m prod.jobs.local.job_log_live_pnl` (appends `data/prod_runs/live_pnl_snapshots.jsonl`).
+
+### Month-aligned production model
+- The model used in month M is fitted only on days before the 1st of M (same window as the monthly walk-forward fold for M):
+  `uv run python -m prod.jobs.training.train_monthly_model` -> `prod_models/morning_pulse_monthly_<YYYY-MM>.pkl`, `latest.pkl` -> it.
+- Run on the 1st of each month (see `jobs/crontab.example`), then `bash prod/deploy/push_model.sh` to ship it to Hetzner.
 
 ### Dashboard "Predicted vs Actual ΔDAM" history
 - **Past days:** `prod/dashboard/oof_scatter.json` (committed) = walk-forward OOF μ vs ΔDAM(d)=MCP(d+1)−MCP(d).

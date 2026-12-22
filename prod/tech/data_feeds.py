@@ -18,16 +18,6 @@ MONTH_MAP = {
     "JUL": 7, "AUG": 8, "SEP": 9, "OCT": 10, "NOV": 11, "DEC": 12,
 }
 
-# Verified RLDC hub mapping (matches Grid-India PSP empirical weights)
-HUB_TO_RLDC: dict[str, str] = {
-    "delhi": "NR", "lucknow": "NR", "chandigarh": "NR", "bhadla_solar": "NR", "fatehgarh": "NR",
-    "mumbai": "WR", "ahmedabad": "WR", "pune": "WR", "khavda_hybrid": "WR", "rewa_solar": "WR",
-    "bengaluru": "SR", "chennai": "SR", "hyderabad": "SR", "pavagada": "SR", "muppandal_wind": "SR",
-    "kolkata": "ER", "patna": "ER",
-    "guwahati": "NER",
-}
-
-
 def parse_expiry(ticker: str) -> dt.date:
     """Parse MCX ELECDMBL contract ticker (e.g. 'ELECDMBL29AUG25FUT.MCX' or 'ELECDMBL28FEB2026')."""
     m = re.search(r"(\d{2})([A-Z]{3})(\d{2,4})", ticker.upper())
@@ -80,20 +70,6 @@ def load_iex_bundle(iex_dir: Path = IEX_DIR) -> dict[str, pl.DataFrame]:
         "rtm_daily": pl.read_parquet(iex_dir / "rtm_daily.parquet").sort("date"),
         "gdam_daily": pl.read_parquet(iex_dir / "gdam_daily.parquet").sort("date"),
     }
-
-
-def load_psp_weights(psp_dir: Path = PSP_DIR) -> dict[str, float]:
-    """Load Grid-India empirical RLDC drawal weights (fallback to documented defaults)."""
-    path = psp_dir / "psp_empirical_weights.json"
-    if path.exists():
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        for key in ("load_weights", "weights", "rldc_weights"):
-            if key in raw and isinstance(raw[key], dict):
-                vals = {k: float(v) for k, v in raw[key].items()}
-                s = sum(vals.values())
-                if s > 0:
-                    return {k: v / s for k, v in vals.items()}
-    return {"WR": 0.335, "SR": 0.271, "NR": 0.269, "ER": 0.113, "NER": 0.012}
 
 
 def load_psp_weighted_weather(

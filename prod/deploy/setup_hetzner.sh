@@ -27,7 +27,15 @@ cp prod/deploy/Caddyfile /etc/caddy/Caddyfile
 
 systemctl daemon-reload
 systemctl enable mcx-token-refresh mcx-live-feed mcx-dashboard mcx-data-refresh.timer mcx-morning-signal.timer
-systemctl restart mcx-token-refresh mcx-live-feed mcx-dashboard
+systemctl restart mcx-token-refresh mcx-dashboard
+# Never cut the live tick feed during market hours (Mon-Fri 09:00-23:30 IST): the running process keeps the code it
+# started with, and it restarts itself nightly at the day rollover, which is when new feed code goes live.
+DOW=$(TZ=Asia/Kolkata date +%u); HM=$(TZ=Asia/Kolkata date +%H%M)
+if systemctl is-active --quiet mcx-live-feed && [ "$DOW" -le 5 ] && [ "$HM" -ge 0900 ] && [ "$HM" -lt 2330 ]; then
+  echo "Market open: mcx-live-feed left running; new feed code goes live at the nightly rollover."
+else
+  systemctl restart mcx-live-feed
+fi
 systemctl start mcx-data-refresh.timer mcx-morning-signal.timer
 [ -f prod_models/latest.pkl ] || echo "WARN: prod_models/latest.pkl missing — run prod/deploy/push_model.sh locally"
 systemctl reload caddy

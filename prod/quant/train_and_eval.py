@@ -20,10 +20,11 @@ from prod.quant.backtest import run_backtest
 from prod.quant.models import DeltaDAMConfig
 from prod.quant.features import build_feature_table
 from prod.quant.execution_strategy import MorningPulseConfig, MorningPulseStrategy
+from prod.quant.monthly_model import month_start, save_month_model, train_month_aligned_model
 from prod.quant.oof import oof_prediction_frame, write_oof_outputs
 from prod.quant.validation import newey_west_dm, score_distribution
-from prod.quant.walkforward import fit_production_model, run_stage1_oof, run_stage2_oof
-from prod.tech.config import IEX_DIR, MCX_CACHE_DIR, MODEL_ARTIFACT_DIR, PSP_DIR, TICK_DIR, WEATHER_DIR
+from prod.quant.walkforward import run_stage1_oof, run_stage2_oof
+from prod.tech.config import IEX_DIR, MCX_CACHE_DIR, PSP_DIR, TICK_DIR, WEATHER_DIR
 from prod.tech.data_feeds import compute_monthly_ddr_map, load_iex_bundle, load_mcx_rank1_panel, load_psp_weighted_weather
 
 
@@ -82,13 +83,12 @@ def main() -> int:
         print(json.dumps({k: v for k, v in res.items() if k != "trades"}))
 
     if args.save_model:
-        model = fit_production_model(df, s1, feat_cols, cfg)
-        ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-        ts_pkl = MODEL_ARTIFACT_DIR / f"morning_pulse_{ts}.pkl"
-        out_pkl = MODEL_ARTIFACT_DIR / "latest.pkl"
-        model.save(ts_pkl)
-        model.save(out_pkl)
-        print(f"\nSaved production model artifact -> {ts_pkl} (and {out_pkl})")
+        if args.freq != "monthly":
+            raise SystemExit("--save-model needs --freq monthly: production models are month-aligned (see prod/quant/monthly_model.py)")
+        month = month_start(dt.date.today())
+        model = train_month_aligned_model(df, s1, feat_cols, cfg, month)
+        out_pkl = save_month_model(model, month)
+        print(f"\nSaved month-aligned production model -> {out_pkl} (latest.pkl -> it) {json.dumps(model.meta)}")
 
     print(f"Done in {time.time()-t0:.1f}s")
     return 0
