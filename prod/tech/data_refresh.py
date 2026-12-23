@@ -10,7 +10,6 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-import numpy as np
 import obstore
 import polars as pl
 
@@ -24,7 +23,7 @@ from prod.tech.scrapers.fetch_iex_segments import (
     normalize_rtm_15min,
     normalize_simple_daily,
 )
-from prod.tech.scrapers.fetch_openmeteo_prevruns import HUBS
+from prod.tech.scrapers.fetch_openmeteo_prevruns import HUBS, fetch_recent
 
 SCRAPERS_DIR = Path(__file__).resolve().parent / "scrapers"
 
@@ -75,7 +74,7 @@ def refresh_iex(days_back: int = 3) -> dict[str, int]:
 
 
 def refresh_weather(bucket: str | None = None) -> dict[str, object]:
-    """Pull Open-Meteo live forecasts for all 18 RLDC hubs and upsert rldc_prevruns_daily.parquet."""
+    """Snapshot the live Open-Meteo forecast and upsert previous-runs (d1/d3/d5/d7) rows into rldc_prevruns_daily.parquet."""
     today = dt.date.today()
     start_d = (today - dt.timedelta(days=1)).isoformat()
     end_d = (today + dt.timedelta(days=7)).isoformat()
@@ -92,37 +91,18 @@ def refresh_weather(bucket: str | None = None) -> dict[str, object]:
         data = json.loads(resp.read())
 
     snap_rows = []
-    daily_rows = []
-    fcst_dates = [(today + dt.timedelta(days=k)).isoformat() for k in range(-1, 3)]
     for (hub, reg, _, _), item in zip(HUBS, data):
         h = item["hourly"]
-        times = h["time"]
-        for i, t in enumerate(times):
+        for i, t in enumerate(h["time"]):
             snap_rows.append({
                 "time_ist": t, "hub": hub, "region": reg,
                 "t2m": h["temperature_2m"][i], "sw": h["shortwave_radiation"][i],
                 "wind10m": h["wind_speed_10m"][i], "precip": h["precipitation"][i],
             })
-        for d_str in fcst_dates:
-            idx = [i for i, t in enumerate(times) if t.startswith(d_str)]
-            if not idx:
-                continue
-            t2m = [h["temperature_2m"][i] for i in idx]
-            sw = [h["shortwave_radiation"][i] for i in idx]
-            ws = [h["wind_speed_10m"][i] for i in idx]
-            pr = [h["precipitation"][i] for i in idx]
-            t_mean = float(np.mean(t2m))
-            cdd = max(0.0, t_mean - 24.0)
-            daily_rows.append({
-                "date": dt.date.fromisoformat(d_str), "hub": hub, "region": reg,
-                "t2m_fcst_d1": t_mean, "t2m_max_fcst_d1": float(np.max(t2m)),
-                "t2m_fcst_d3": t_mean, "t2m_fcst_d5": t_mean, "t2m_fcst_d7": t_mean,
-                "sw_fcst_d1": float(np.mean(sw)), "sw_fcst_d3": float(np.mean(sw)),
-                "wind10m_fcst_d1": float(np.mean(ws)), "wind10m_fcst_d3": float(np.mean(ws)),
-                "precip_fcst_d1": float(np.sum(pr)), "precip_fcst_d3": float(np.sum(pr)),
-                "cdd24_fcst_d1": cdd, "cdd24_fcst_d3": cdd, "cdd24_fcst_d7": cdd,
-                "t2m_rev_d1_vs_d3": 0.0, "t2m_rev_d1_vs_d7": 0.0,
-            })
+
+    # Model inputs come from the previous-runs API (forecasts issued 1/3/5/7 days before each date), exactly as the
+    # training history in rldc_prevruns_daily was built. The live forecast above is only kept as a raw snapshot.
+    daily = fetch_recent((today - dt.timedelta(days=3)).isoformat(), (today + dt.timedelta(days=2)).isoformat())
 
     snap_dir = WEATHER_DIR / "open_meteo_live"
     snap_dir.mkdir(parents=True, exist_ok=True)
@@ -134,7 +114,7 @@ def refresh_weather(bucket: str | None = None) -> dict[str, object]:
         obstore.put(store, f"raw_inputs/weather/open_meteo_live/{snap_path.name}", snap_path.read_bytes())
 
     prev_path = WEATHER_DIR / "open_meteo_archived_forecasts" / "rldc_prevruns_daily.parquet"
-    n_prev = _upsert_parquet(prev_path, pl.DataFrame(daily_rows), ["date", "hub"])
+    n_prev = _upsert_parquet(prev_path, daily, ["date", "hub"])
     return {"rldc_prevruns_rows": n_prev, "live_snapshot": str(snap_path.relative_to(DATA_DIR))}
 
 

@@ -112,6 +112,23 @@ def fetch_chunk(start: str, end: str, batch: list[tuple], retries: int = 3) -> p
     raise RuntimeError(f"Failed {start}->{end}: {last_err}")
 
 
+def add_derived(df: pl.DataFrame) -> pl.DataFrame:
+    """Parse the date and add the CDD / revision columns stored in rldc_prevruns_daily."""
+    return df.with_columns(pl.col("date").str.to_date("%Y-%m-%d")).with_columns(
+        (pl.col("t2m_fcst_d1") - 24.0).clip(lower_bound=0.0).alias("cdd24_fcst_d1"),
+        (pl.col("t2m_fcst_d3") - 24.0).clip(lower_bound=0.0).alias("cdd24_fcst_d3"),
+        (pl.col("t2m_fcst_d7") - 24.0).clip(lower_bound=0.0).alias("cdd24_fcst_d7"),
+        (pl.col("t2m_fcst_d1") - pl.col("t2m_fcst_d3")).alias("t2m_rev_d1_vs_d3"),
+        (pl.col("t2m_fcst_d1") - pl.col("t2m_fcst_d7")).alias("t2m_rev_d1_vs_d7"),
+    )
+
+
+def fetch_recent(start: str, end: str, batch_size: int = 6) -> pl.DataFrame:
+    """Archived d1/d3/d5/d7 forecasts for all hubs over a short window (live refresh), same schema as history."""
+    parts = [fetch_chunk(start, end, HUBS[i : i + batch_size], retries=4) for i in range(0, len(HUBS), batch_size)]
+    return add_derived(pl.concat([x for x in parts if not x.is_empty()], how="diagonal_relaxed"))
+
+
 def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     chunk_dir = OUT_DIR / "chunks"
@@ -145,15 +162,7 @@ def main() -> int:
             time.sleep(1.0)
 
     full = (
-        pl.concat(all_parts, how="diagonal_relaxed")
-        .with_columns(pl.col("date").str.to_date("%Y-%m-%d"))
-        .with_columns(
-            (pl.col("t2m_fcst_d1") - 24.0).clip(lower_bound=0.0).alias("cdd24_fcst_d1"),
-            (pl.col("t2m_fcst_d3") - 24.0).clip(lower_bound=0.0).alias("cdd24_fcst_d3"),
-            (pl.col("t2m_fcst_d7") - 24.0).clip(lower_bound=0.0).alias("cdd24_fcst_d7"),
-            (pl.col("t2m_fcst_d1") - pl.col("t2m_fcst_d3")).alias("t2m_rev_d1_vs_d3"),
-            (pl.col("t2m_fcst_d1") - pl.col("t2m_fcst_d7")).alias("t2m_rev_d1_vs_d7"),
-        )
+        add_derived(pl.concat(all_parts, how="diagonal_relaxed"))
         .unique(subset=["hub", "date"], keep="last")
         .sort(["hub", "date"])
     )
