@@ -1,6 +1,7 @@
 """MorningPulse auto-trader job (rules: prod/tech/autotrade/rules.py).
 
   python -m prod.jobs.local.job_autotrade morning     # timer, Mon-Fri 09:28 IST
+  python -m prod.jobs.local.job_autotrade afternoon   # timer, Mon-Fri 13:00 IST (DAM15)
   python -m prod.jobs.local.job_autotrade evening     # timer, Mon-Fri 23:00 IST
   python -m prod.jobs.local.job_autotrade status      # state file, Dhan position, IP check and token
   python -m prod.jobs.local.job_autotrade adopt --entry-date 2026-12-24 --entry-px 5951
@@ -22,12 +23,12 @@ from prod.tech.excom import DhanExCom
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="MorningPulse auto-trader")
-    ap.add_argument("command", choices=["morning", "evening", "status", "adopt"])
+    ap.add_argument("command", choices=["morning", "afternoon", "evening", "status", "adopt"])
     ap.add_argument("--entry-date", help="adopt: the day the position was opened (YYYY-MM-DD)")
     ap.add_argument("--entry-px", type=float, help="adopt: the entry price (₹/MWh)")
     args = ap.parse_args()
 
-    if args.command in ("morning", "evening"):
+    if args.command in ("morning", "afternoon", "evening"):
         print(daily.run(args.command))
         return 0
 

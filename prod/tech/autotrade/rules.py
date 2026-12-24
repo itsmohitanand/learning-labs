@@ -1,4 +1,4 @@
-"""Strategy rules as pure functions: what to do this morning / evening, and at what limit price."""
+"""Strategy rules as pure functions: what to do this morning / afternoon / evening, and at what limit price."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from prod.quant.execution_strategy import MorningPulseConfig, MorningPulseStrategy
 
 STRATEGY = MorningPulseStrategy(MorningPulseConfig())
+DAM15_THRESHOLD = 500.0  # ₹/MWh: |DAM(tomorrow) - DAM(today)| needed for a DAM15 trade
 
 
 class Halt(RuntimeError):
@@ -25,7 +26,8 @@ class Position:
     entry_px: float
     hold_through: str    # MP: exit at the close of the first trading day AFTER this date
     exit_overdue: bool = False
-    strategy: str = "MP"  # "MP" (MorningPulse) or "OJ" (OvernightJump: exit at the next trading day's 09:30)
+    strategy: str = "MP"  # "MP" (MorningPulse), "OJ" (OvernightJump: exit at the next trading day's 09:30)
+    #                       or "D15" (DAM15: exit at the next trading day's 15:30)
 
 
 def strong_side(signal: dict | None) -> int:
@@ -42,6 +44,13 @@ def morning_action(pos: Position | None, today: dt.date, signal: dict | None, co
         if strong_side(signal) == pos.side and contract and contract["security_id"] == pos.security_id:
             return "CONVERT", "MorningPulse fires on the same side: keep the OJ lot as today's MorningPulse trade"
         return "EXIT_OJ", "OvernightJump exit at 09:30"
+    if pos and pos.strategy == "D15":
+        s = strong_side(signal)
+        if s == pos.side and contract and contract["security_id"] == pos.security_id:
+            return "CONVERT", "MorningPulse fires on the same side: keep the DAM15 lot as today's MorningPulse trade"
+        if s != 0 and contract:
+            return "EXIT_D15", "MorningPulse fires: exit the DAM15 lot now to free it"
+        return "HOLD", "DAM15 exits at 15:30"
     if pos:
         if today >= dt.date.fromisoformat(pos.expiry):
             return "SETTLE", "expiry day: the exchange cash-settles at the DDR"
@@ -68,6 +77,8 @@ def evening_action(pos: Position | None, today: dt.date) -> tuple[str, str]:
         return "NONE", "flat"
     if pos.strategy == "OJ":  # normally gone by 09:40; still here only if the morning exit did not fill
         return ("EXIT", "OJ exit did not fill this morning") if pos.entry_date < today.isoformat() else ("NONE", "OJ entered tonight")
+    if pos.strategy == "D15":
+        return ("EXIT", "DAM15 exit did not fill this afternoon") if pos.exit_overdue else ("NONE", "DAM15 holds to 15:30 on the next trading day")
     if today >= dt.date.fromisoformat(pos.expiry):
         return "NONE", "expiry day: settles at the DDR"
     if today <= dt.date.fromisoformat(pos.hold_through):
@@ -85,6 +96,38 @@ def oj_action(pos: Position | None, oj_signal: dict | None) -> tuple[str, str]:
     if side == 0:
         return "NONE", f"OJ forecast ₹{pred:+.0f} below ±₹{thr:.0f}"
     return ("ENTER_BUY" if side > 0 else "ENTER_SELL"), f"OJ forecast ₹{pred:+.0f} (|≥{thr:.0f}|)"
+
+
+def dam15_action(pos: Position | None, today: dt.date, dam_today: float | None, dam_tomorrow: float | None,
+                 contract: dict | None) -> tuple[str, str]:
+    """Afternoon DAM15: once DAM(tomorrow) is public, trade its change vs today for one trading day.
+
+    -> (ENTER_BUY | ENTER_SELL | EXTEND | EXIT | NONE, reason). A DAM15 lot from an earlier day exits now (15:30)
+    unless today's signal is on the same side, then it holds one more day (saves a round trip).
+    """
+    side, why = 0, "no DAM for tomorrow yet"
+    if dam_today is not None and dam_tomorrow is not None:
+        d = dam_tomorrow - dam_today
+        side = (1 if d > 0 else -1) if abs(d) >= DAM15_THRESHOLD else 0
+        why = f"DAM tomorrow ₹{dam_tomorrow:,.0f} vs today ₹{dam_today:,.0f} ({d:+,.0f}; needs ±{DAM15_THRESHOLD:,.0f})"
+    if pos is not None and pos.strategy == "D15" and pos.entry_date < today.isoformat():
+        if side == pos.side and not pos.exit_overdue and contract and contract["security_id"] == pos.security_id \
+                and _room_to_exit(today, contract):
+            return "EXTEND", why + ": same side, hold to the next trading day"
+        return "EXIT", "DAM15 scheduled exit at 15:30"
+    if pos is not None:
+        return "NONE", "holding a position: no DAM15 today"
+    if side == 0:
+        return "NONE", why
+    if contract is None or not _room_to_exit(today, contract):
+        return "NONE", "front contract expires before the next trading day's 15:30"
+    return ("ENTER_BUY" if side > 0 else "ENTER_SELL"), why
+
+
+def _room_to_exit(today: dt.date, contract: dict) -> bool:
+    """The exit (next weekday 15:30, one day of slack for a holiday) must come before the expiry day (closes at 12:00)."""
+    nxt = today + dt.timedelta(days=3 if today.weekday() == 4 else 1)
+    return dt.date.fromisoformat(str(contract["expiry_date"])[:10]) > nxt + dt.timedelta(days=1)
 
 
 def limit_price(side: str, bid: float, ask: float, cross: bool) -> float:

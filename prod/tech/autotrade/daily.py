@@ -1,6 +1,8 @@
-"""Pre-trade checks and the two daily runs.
+"""Pre-trade checks and the three daily runs.
 
-Morning (09:28 IST): exit last night's OJ lot (or keep it as a MorningPulse trade), then MorningPulse enter/extend/exit.
+Morning (09:28 IST): exit last night's OJ lot or a DAM15 lot (or keep it as a MorningPulse trade), then MorningPulse.
+Afternoon (15:25 IST): only if flat or holding DAM15 — fetch tomorrow's IEX DAM; exit yesterday's DAM15 lot at 15:30 (or hold it if today's DAM15
+  is on the same side); enter DAM15 at D15_EARLIEST (16:00) or as soon as the DAM is out, whichever is later.
 Evening (23:00 IST): MorningPulse scheduled exit, then an OvernightJump entry at ~23:20 if flat.
 """
 
@@ -12,18 +14,26 @@ import os
 import time
 
 from prod.tech.autotrade.orders import Broker, work_order
-from prod.tech.autotrade.rules import Halt, Position, evening_action, morning_action, oj_action
+from prod.tech.autotrade.rules import Halt, Position, dam15_action, evening_action, morning_action, oj_action
 from prod.tech.autotrade.state import load_position, log, save_position
 from prod.tech.config import PROD_REPORTS_DIR
 from prod.tech.dhan_token import hours_until_expiry
 from prod.tech.excom import KILL_SWITCH_PATH, _load_dotenv, delivery_month_contract
 from prod.tech.notify import notify
+from prod.tech.oj_runner import front_contract
+from prod.tech.scrapers.fetch_iex_dam import fetch_range, parse_iex_date
 
 LOTS = 1
 MORNING = (dt.time(9, 30), dt.time(9, 50))   # order window start, deadline
 OJ_EXIT_BY = dt.time(9, 40)                  # last night's OJ lot is out by then, leaving MorningPulse 10 minutes
 EVENING = (dt.time(23, 0), dt.time(23, 12))  # MorningPulse exit
 OJ_ENTRY = (dt.time(23, 15), dt.time(23, 27))
+# DAM15. To trade as soon as IEX publishes, move D15_EARLIEST earlier (e.g. 13:00): the entry is at
+# max(D15_EARLIEST, when tomorrow's DAM is first seen). The backtest used 16:00 (and 15:00-20:00 all worked).
+D15_EARLIEST = dt.time(16, 0)
+D15_ENTRY_MINUTES = 15                         # order window after the entry time
+D15_EXIT = (dt.time(15, 30), dt.time(15, 45))  # yesterday's DAM15 lot
+D15_GIVE_UP = dt.time(18, 0)                   # no DAM for tomorrow by then: no trade today
 
 
 def preflight(broker) -> None:
@@ -81,7 +91,7 @@ def wait_until(t: dt.time) -> None:
 
 
 def run(phase: str) -> str:
-    """phase: 'morning' or 'evening'. Returns a one-line summary of the last step."""
+    """phase: 'morning', 'afternoon' or 'evening'. Returns a one-line summary of the last step."""
     _load_dotenv(override=True)  # the token renewed overnight
     today = dt.date.today()
     try:
@@ -90,10 +100,12 @@ def run(phase: str) -> str:
         pos = load_position()
         contract = delivery_month_contract(today)
         sid = pos.security_id if pos else (contract or {}).get("security_id")
-        if sid is None and phase == "morning":
+        if sid is None and phase == "morning" and not (pos and pos.strategy == "D15"):
             return _done(phase, "NONE", "no position and no delivery-month contract", notify_it=False)
         if phase == "morning":
             return _morning(broker, pos, contract, sid, today)
+        if phase == "afternoon":
+            return _afternoon(broker, pos, today)
         return _evening(broker, pos, sid, today)
     except Halt as exc:
         return _done(phase, "HALT", str(exc))
@@ -102,7 +114,7 @@ def run(phase: str) -> str:
 
 
 def _morning(broker, pos, contract, sid, today) -> str:
-    holding_oj = pos is not None and pos.strategy == "OJ"
+    holding_oj = pos is not None and pos.strategy in ("OJ", "D15")  # its exit (if MP fires) must be done by 09:40
     signal = wait_for_signal(today, until=MORNING[0] if holding_oj else MORNING[1])
     if signal and signal.get("model_month") != f"{today:%Y-%m}":  # still trades on it; just a reminder
         notify(f"Trading on the {signal.get('model_month')} model: train and push the {today:%Y-%m} model when you can.")
@@ -116,9 +128,9 @@ def _morning(broker, pos, contract, sid, today) -> str:
         pos.strategy, pos.hold_through, pos.entry_date = "MP", today.isoformat(), today.isoformat()
         save_position(pos)
         return _done("morning", "CONVERT", why)
-    if action == "EXIT_OJ":
-        if not _exit(broker, pos, "OX", OJ_EXIT_BY, "morning", why):
-            return "morning: OJ exit not filled"
+    if action in ("EXIT_OJ", "EXIT_D15"):
+        if not _exit(broker, pos, "OX" if action == "EXIT_OJ" else "DM", OJ_EXIT_BY, "morning", why):
+            return f"morning: {pos.strategy} exit not filled"
         pos = None
         signal = signal or wait_for_signal(today, until=MORNING[1])
         action, why = morning_action(None, today, signal, contract)
@@ -131,6 +143,61 @@ def _morning(broker, pos, contract, sid, today) -> str:
         _exit(broker, pos, "XM", MORNING[1], "morning", why)
         return "morning: exit"
     return _done("morning", action, why)
+
+
+def fetch_dam(today: dt.date) -> tuple[float | None, float | None]:
+    """IEX DAM daily MCP for today and tomorrow (None if not published yet). Light: one page, two rows."""
+    try:
+        recs = fetch_range("DAILY", today, today + dt.timedelta(days=1), 366, delay=0.0)
+    except Exception:  # noqa: BLE001  (IEX down: try again on the next poll)
+        return None, None
+    mcp = {parse_iex_date(r["date"]): float(r["mcp"]) for r in recs if r.get("mcp") and float(r.get("mcv") or 0) > 0}
+    return mcp.get(today), mcp.get(today + dt.timedelta(days=1))
+
+
+def wait_for_dam(today: dt.date, until: dt.time) -> tuple[float | None, float | None, str | None]:
+    """Poll IEX every 2 minutes until tomorrow's DAM is out -> (dam_today, dam_tomorrow, first-seen time)."""
+    while True:
+        d0, d1 = fetch_dam(today)
+        if d0 is not None and d1 is not None:
+            return d0, d1, dt.datetime.now().strftime("%H:%M")
+        if dt.datetime.now().time() >= until:
+            return d0, None, None
+        time.sleep(120)
+
+
+def _afternoon(broker, pos, today) -> str:
+    holding_d15 = pos is not None and pos.strategy == "D15" and pos.entry_date < today.isoformat()
+    if pos is not None and not holding_d15:
+        return _done("afternoon", "NONE", f"holding a {pos.strategy} position: no DAM15 today", notify_it=False)
+    front = front_contract(today)
+    d0, d1, seen = wait_for_dam(today, until=D15_EXIT[0] if holding_d15 else D15_GIVE_UP)
+    log("DAM15_SIGNAL", dam_today=d0, dam_tomorrow=d1, first_seen=seen)
+    sid = pos.security_id if holding_d15 else front["security_id"]
+    wait_until(D15_EXIT[0] if holding_d15 else max(D15_EARLIEST, dt.datetime.now().time()))
+    if not market_open_today(broker, sid, today, until=D15_GIVE_UP):
+        return _done("afternoon", "NONE", "no trade today: exchange holiday (or no trading)")
+    pos = reconcile(broker, pos, today)
+    save_position(pos)
+    if pos is not None and pos.strategy == "D15" and pos.entry_date < today.isoformat():
+        action, why = dam15_action(pos, today, d0, d1, front)
+        if action == "EXTEND":
+            pos.entry_date = today.isoformat()
+            save_position(pos)
+            return _done("afternoon", "D15 EXTEND", why)
+        if not _exit(broker, pos, "DX", D15_EXIT[1], "afternoon", why):
+            return "afternoon: DAM15 exit not filled"
+        pos = None
+        if d1 is None:  # the exit came first; keep waiting for today's DAM
+            d0, d1, seen = wait_for_dam(today, until=D15_GIVE_UP)
+            log("DAM15_SIGNAL", dam_today=d0, dam_tomorrow=d1, first_seen=seen)
+    action, why = dam15_action(pos, today, d0, d1, front)
+    if not action.startswith("ENTER"):
+        return _done("afternoon", "NONE", why, notify_it=d1 is not None)
+    start = max(D15_EARLIEST, dt.datetime.now().time())
+    wait_until(start)
+    deadline = (dt.datetime.combine(today, start) + dt.timedelta(minutes=D15_ENTRY_MINUTES)).time()
+    return _enter(broker, action, front, "DE", deadline, "D15", "afternoon", why + (f"; DAM seen {seen}" if seen else ""))
 
 
 def _evening(broker, pos, sid, today) -> str:

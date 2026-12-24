@@ -28,6 +28,7 @@ import polars as pl
 from prod.tech.config import DATA_DIR, IEX_DIR, PROD_REPORTS_DIR, REPO_ROOT
 from prod.tech.costs import CONTRACT, exact_leg_fees_rs
 from prod.tech.excom import DhanExCom, _load_dotenv
+from prod.tech.autotrade.state import load_position
 from prod.tech.pnl_log import TRADES_PATH, candle_closes, feed_mids, fill_mark_gaps, month_pnl_curve, refresh_trade_log
 from prod.tech.gcs_sync import INPUT_FILES, SYNC_STATUS_PATH, inspect_input_file, sync_all_inputs
 
@@ -222,6 +223,20 @@ class StateProvider:
         except Exception:
             return None
 
+    @staticmethod
+    def _entry_px(active: dict | None) -> float | None:
+        """The open trade's own entry price: the auto-trader state when it matches Dhan's position.
+
+        Dhan's costPrice averages every fill of the day on that side, so after a closed round trip it mixes the old
+        trade's price into the open one (e.g. sells at 6025 and 5951 -> cost 5988), which misstates the open P&L.
+        """
+        if not active:
+            return None
+        pos = load_position()
+        if pos and str(pos.security_id) == str(active.get("securityId")) and pos.side * pos.lots == int(active["netQty"]):
+            return float(pos.entry_px)
+        return float(active["costPrice"])
+
     def get_state(self) -> dict:
         dhan = self._dhan_snapshot()
         q = dhan.get("quote") or {}
@@ -232,7 +247,7 @@ class StateProvider:
         net_qty = int(active["netQty"]) if active else 0
         side = 1 if net_qty > 0 else (-1 if net_qty < 0 else 0)
         lots = abs(net_qty)
-        entry_px = float(active["costPrice"]) if active else None
+        entry_px = self._entry_px(active)
         mark_px = float(q.get("mid") or q.get("ltp") or 0.0)
 
         gross_rs = 0.0

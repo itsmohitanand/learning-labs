@@ -1,4 +1,8 @@
-"""Auto-trader (package): turns the MorningPulse and OvernightJump signals into Dhan orders. One lot, one position at a time.
+"""Auto-trader (package): turns the MorningPulse, DAM15 and OvernightJump signals into Dhan orders. One lot, one position at a time.
+
+DAM15: when flat at 16:00, fetch tomorrow's IEX DAM; if |DAM(tomorrow) - DAM(today)| >= ₹500, enter that way on the
+front contract and exit at the next trading day's 15:30 (hold one more day if that day's DAM15 is on the same side).
+If MorningPulse fires in between, the lot goes to MorningPulse (kept if same side and contract, else exited at 09:30).
 
 OvernightJump (OJ): when flat after the evening run, enter at ~23:20 if the 23:05 OJ signal fires (|forecast| >= ₹15);
 exit at the next trading day's 09:30 — or keep the lot as that day's MorningPulse trade if MorningPulse fires the same way.
@@ -19,5 +23,5 @@ State: data/prod_runs/autotrade_state.json. Dhan's position is the truth: if it 
 trading stops and an alert asks for a manual check (or `job_autotrade adopt`).
 
 Modules: rules.py (what to do, pure) · state.py (state file, log) · orders.py (brokers, order loop)
-· daily.py (checks and the morning/evening runs). Entry point: prod/jobs/local/job_autotrade.py.
+· daily.py (checks and the morning/afternoon/evening runs). Entry point: prod/jobs/local/job_autotrade.py.
 """

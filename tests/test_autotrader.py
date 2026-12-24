@@ -64,6 +64,31 @@ def test_oj_rules() -> None:
     assert at.evening_action(oj(entry_date=str(D)), nxt)[0] == "EXIT"                     # morning exit failed
 
 
+def test_dam15_rules() -> None:
+    d15 = lambda side=-1, entry=D, overdue=False: at.Position(side=side, lots=1, security_id="584325", symbol="X",
+        expiry="2026-12-30", entry_date=str(entry), entry_px=6000.0, hold_through=str(entry), exit_overdue=overdue, strategy="D15")
+    nxt = D + dt.timedelta(days=1)
+    a = lambda p, d0, d1, day=D, c=CONTRACT: at.dam15_action(p, day, d0, d1, c)[0]
+    assert a(None, 6000, 5400) == "ENTER_SELL"                       # -600
+    assert a(None, 6000, 6550) == "ENTER_BUY"                        # +550
+    assert a(None, 6000, 6300) == "NONE"                             # too small
+    assert a(None, 6000, None) == "NONE"                             # not published
+    assert a(pos(), 6000, 5400) == "NONE"                            # MorningPulse holds the lot
+    assert a(None, 6000, 5400, day=dt.date(2026, 12, 28)) == "NONE"  # expiry 30th: no room to exit
+    assert a(d15(entry=D), 6000, 5400, day=nxt) == "EXTEND"          # same side next day: hold
+    assert a(d15(entry=D), 6000, 6600, day=nxt) == "EXIT"            # opposite
+    assert a(d15(entry=D), 6000, 6100, day=nxt) == "EXIT"            # weak
+    assert a(d15(entry=D), 6000, None, day=nxt) == "EXIT"            # DAM late: exit on time
+    # morning: MorningPulse takes the lot
+    assert at.morning_action(d15(), nxt, SHORT_SIG, CONTRACT)[0] == "CONVERT"
+    assert at.morning_action(d15(), nxt, LONG_SIG, CONTRACT)[0] == "EXIT_D15"
+    assert at.morning_action(d15(), nxt, WEAK_SIG, CONTRACT)[0] == "HOLD"
+    # evening: hold overnight, unless the 15:30 exit failed
+    assert at.evening_action(d15(), D)[0] == "NONE"
+    assert at.evening_action(d15(overdue=True), nxt)[0] == "EXIT"
+    assert at.oj_action(d15(), {"status": "OK", "signal_side": -1, "pred_rs_mwh": -20, "threshold_rs_mwh": 15})[0] == "NONE"
+
+
 def test_prices() -> None:
     assert at.limit_price("SELL", 5951, 5955, cross=False) == 5954
     assert at.limit_price("BUY", 5951, 5955, cross=False) == 5952
@@ -125,6 +150,7 @@ def test_order_loop() -> None:
 if __name__ == "__main__":
     test_rules()
     test_oj_rules()
+    test_dam15_rules()
     test_prices()
     test_order_loop()
     print("all auto-trader tests passed")

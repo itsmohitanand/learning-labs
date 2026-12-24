@@ -1,0 +1,8 @@
+[Unit]
+Description=Auto-trader afternoon (DAM15), Mon-Fri 15:25 IST -> 09:55 UTC (holidays: the job sees no trade today and does nothing)
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09:55:00
+
+[Install]
+WantedBy=timers.target

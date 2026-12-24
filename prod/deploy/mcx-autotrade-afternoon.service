@@ -1,0 +1,10 @@
+[Unit]
+Description=Auto-trader, afternoon DAM15 (yesterday's DAM15 lot out at 15:30; if flat and |DAM tomorrow - today| >= 500, enter at 16:00). LIVE orders; stop with data/prod_runs/KILL_SWITCH
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/mcx-trader
+Environment=TZ=Asia/Kolkata
+ExecStart=/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_autotrade afternoon
+TimeoutStartSec=4h
