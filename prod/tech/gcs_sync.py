@@ -87,6 +87,7 @@ PROD_RUN_GLOBS = [
     "wg_signal_*.json",
     "wg_gap_history.parquet",
     "oj_state.json",
+    "oj_signal_*.json",
     "excom_audit.jsonl",
     "dhan_token_status.json",
 ]

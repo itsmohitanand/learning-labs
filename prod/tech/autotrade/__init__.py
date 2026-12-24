@@ -1,6 +1,9 @@
-"""MorningPulse auto-trader (package): turns the morning signal into Dhan orders. One lot, one position at a time.
+"""Auto-trader (package): turns the MorningPulse and OvernightJump signals into Dhan orders. One lot, one position at a time.
 
-Rules (the same as prod/quant/backtest.py, which is what was validated):
+OvernightJump (OJ): when flat after the evening run, enter at ~23:20 if the 23:05 OJ signal fires (|forecast| >= ₹15);
+exit at the next trading day's 09:30 — or keep the lot as that day's MorningPulse trade if MorningPulse fires the same way.
+
+MorningPulse rules (the same as prod/quant/backtest.py, which is what was validated):
   * Flat + strong signal (|μ|·P >= 190) + delivery-month contract, not its expiry day  -> enter at 09:30.
   * Exit at the close of the first trading day after entry. Weekends and holidays need no calendar: the
     evening job only acts on a day the market is open, so the exit simply moves to the next open day.

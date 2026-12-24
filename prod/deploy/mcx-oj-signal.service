@@ -1,0 +1,12 @@
+[Unit]
+Description=OvernightJump signal 23:05 IST (writes data/prod_runs/oj_signal_<date>.json; the auto-trader enters at ~23:20)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/mcx-trader
+Environment=TZ=Asia/Kolkata
+# Fresh IEX first: the model uses RTM cleared up to 22:45, and the last refresh before this is 15:10.
+ExecStartPre=-/opt/mcx-trader/.venv/bin/python -c "from prod.tech.data_refresh import refresh_iex; print(refresh_iex())"
+ExecStart=/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_oj_signal
+TimeoutStartSec=15min

@@ -1,0 +1,8 @@
+[Unit]
+Description=OvernightJump signal Mon-Fri 23:05 IST -> 17:35 UTC
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 17:35:00
+
+[Install]
+WantedBy=timers.target

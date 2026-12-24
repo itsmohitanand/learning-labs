@@ -15,7 +15,7 @@ Explore profitable trading strategies for MCX Electricity Futures (`ELECDMBL`, B
     - `prod/quant/` — `features.py` (53f), `composite.py` (`DeltaDAMModel`), `validation.py` (CRPS/NLL/Brier/PIT/DM HAC), `strategy.py` (`MorningPulse`), `backtest.py`, `train_and_eval.py`.
     - `prod/tech/` — `config.py`, `costs.py`, `data_feeds.py`, `excom.py` (`DhanExCom`), `runner.py` (signal), `autotrade/` (live auto-trader), `notify.py`.
     - `prod/datasets/` — `builder.py` (atomic cached parquet datasets + manifest audit).
-    - `prod/jobs/training/` (`download_training_data.py`, `build_training_dataset.py`, `train_monthly_model.py`) & `prod/jobs/local/` (`job_1000_morning_entry.py` signal, `job_autotrade.py`); schedules are systemd timers in `prod/deploy/`.
+    - `prod/jobs/training/` (`download_training_data.py`, `build_training_dataset.py`, `train_monthly_model.py`) & `prod/jobs/local/` (`job_1000_morning_entry.py` MP signal, `job_oj_signal.py` OJ signal, `job_autotrade.py`); schedules are systemd timers in `prod/deploy/`.
   - **`analysis/`** — Archived exploratory research (`analysis/scripts/`, `analysis/reports/`, `analysis/strategies/`).
 
 ## Data Inventory

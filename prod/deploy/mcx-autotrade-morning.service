@@ -1,5 +1,5 @@
 [Unit]
-Description=MorningPulse auto-trader, morning (enter / extend / early exit). LIVE orders; stop with data/prod_runs/KILL_SWITCH
+Description=Auto-trader, morning (OvernightJump exit at 09:30, then MorningPulse enter / extend / early exit). LIVE orders; stop with data/prod_runs/KILL_SWITCH
 After=network-online.target
 
 [Service]

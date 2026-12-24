@@ -23,8 +23,9 @@ class Position:
     expiry: str          # contract expiry date (ISO)
     entry_date: str
     entry_px: float
-    hold_through: str    # exit at the close of the first trading day AFTER this date
+    hold_through: str    # MP: exit at the close of the first trading day AFTER this date
     exit_overdue: bool = False
+    strategy: str = "MP"  # "MP" (MorningPulse) or "OJ" (OvernightJump: exit at the next trading day's 09:30)
 
 
 def strong_side(signal: dict | None) -> int:
@@ -36,7 +37,11 @@ def strong_side(signal: dict | None) -> int:
 
 
 def morning_action(pos: Position | None, today: dt.date, signal: dict | None, contract: dict | None) -> tuple[str, str]:
-    """-> (ENTER_BUY | ENTER_SELL | EXIT | EXTEND | HOLD | SETTLE | NONE, reason)."""
+    """-> (ENTER_BUY | ENTER_SELL | EXIT | EXTEND | HOLD | SETTLE | CONVERT | EXIT_OJ | NONE, reason)."""
+    if pos and pos.strategy == "OJ":
+        if strong_side(signal) == pos.side and contract and contract["security_id"] == pos.security_id:
+            return "CONVERT", "MorningPulse fires on the same side: keep the OJ lot as today's MorningPulse trade"
+        return "EXIT_OJ", "OvernightJump exit at 09:30"
     if pos:
         if today >= dt.date.fromisoformat(pos.expiry):
             return "SETTLE", "expiry day: the exchange cash-settles at the DDR"
@@ -61,11 +66,25 @@ def morning_action(pos: Position | None, today: dt.date, signal: dict | None, co
 def evening_action(pos: Position | None, today: dt.date) -> tuple[str, str]:
     if pos is None:
         return "NONE", "flat"
+    if pos.strategy == "OJ":  # normally gone by 09:40; still here only if the morning exit did not fill
+        return ("EXIT", "OJ exit did not fill this morning") if pos.entry_date < today.isoformat() else ("NONE", "OJ entered tonight")
     if today >= dt.date.fromisoformat(pos.expiry):
         return "NONE", "expiry day: settles at the DDR"
     if today <= dt.date.fromisoformat(pos.hold_through):
         return "NONE", "holding to a later close"
     return "EXIT", "scheduled exit at today's close"
+
+
+def oj_action(pos: Position | None, oj_signal: dict | None) -> tuple[str, str]:
+    """Evening OvernightJump entry: only when flat (one lot at a time; MorningPulse positions come first)."""
+    if pos is not None:
+        return "NONE", "holding a position: no OJ tonight"
+    if not oj_signal or oj_signal.get("status") != "OK":
+        return "NONE", (oj_signal or {}).get("reason", "no OJ signal tonight")
+    side, pred, thr = oj_signal["signal_side"], oj_signal["pred_rs_mwh"], oj_signal["threshold_rs_mwh"]
+    if side == 0:
+        return "NONE", f"OJ forecast ₹{pred:+.0f} below ±₹{thr:.0f}"
+    return ("ENTER_BUY" if side > 0 else "ENTER_SELL"), f"OJ forecast ₹{pred:+.0f} (|≥{thr:.0f}|)"
 
 
 def limit_price(side: str, bid: float, ask: float, cross: bool) -> float:

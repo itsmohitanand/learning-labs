@@ -47,6 +47,23 @@ def test_rules() -> None:
     assert at.evening_action(None, nxt)[0] == "NONE"
 
 
+def test_oj_rules() -> None:
+    oj = lambda **k: at.Position(**{**pos().__dict__, "strategy": "OJ", "side": 1, **k})
+    nxt = D + dt.timedelta(days=1)
+    sig = {"status": "OK", "signal_side": -1, "pred_rs_mwh": -22.0, "threshold_rs_mwh": 15.0}
+    assert at.oj_action(None, sig)[0] == "ENTER_SELL"
+    assert at.oj_action(None, {**sig, "signal_side": 0, "pred_rs_mwh": 9.0})[0] == "NONE"
+    assert at.oj_action(None, None)[0] == "NONE"
+    assert at.oj_action(pos(), sig)[0] == "NONE"                                          # MP holds: no OJ
+    assert at.morning_action(oj(), nxt, LONG_SIG, CONTRACT)[0] == "CONVERT"               # MP agrees: keep the lot
+    assert at.morning_action(oj(), nxt, SHORT_SIG, CONTRACT)[0] == "EXIT_OJ"              # MP opposite: exit, then MP
+    assert at.morning_action(oj(), nxt, WEAK_SIG, CONTRACT)[0] == "EXIT_OJ"
+    assert at.morning_action(oj(), nxt, LONG_SIG, {**CONTRACT, "security_id": "999"})[0] == "EXIT_OJ"  # other contract
+    assert at.morning_action(oj(), dt.date(2026, 12, 30), LONG_SIG, None)[0] == "EXIT_OJ"  # expiry day: exit, not settle
+    assert at.evening_action(oj(entry_date=str(D)), D)[0] == "NONE"                       # entered tonight
+    assert at.evening_action(oj(entry_date=str(D)), nxt)[0] == "EXIT"                     # morning exit failed
+
+
 def test_prices() -> None:
     assert at.limit_price("SELL", 5951, 5955, cross=False) == 5954
     assert at.limit_price("BUY", 5951, 5955, cross=False) == 5952
@@ -107,6 +124,7 @@ def test_order_loop() -> None:
 
 if __name__ == "__main__":
     test_rules()
+    test_oj_rules()
     test_prices()
     test_order_loop()
     print("all auto-trader tests passed")

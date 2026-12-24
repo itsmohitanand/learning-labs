@@ -29,12 +29,13 @@ cp prod/deploy/mcx-pnl-log.service prod/deploy/mcx-pnl-log.timer /etc/systemd/sy
 cp prod/deploy/mcx-live-feed-premarket.service prod/deploy/mcx-live-feed-premarket.timer /etc/systemd/system/
 cp prod/deploy/mcx-autotrade-morning.service prod/deploy/mcx-autotrade-morning.timer /etc/systemd/system/
 cp prod/deploy/mcx-autotrade-evening.service prod/deploy/mcx-autotrade-evening.timer /etc/systemd/system/
+cp prod/deploy/mcx-oj-signal.service prod/deploy/mcx-oj-signal.timer /etc/systemd/system/
 cp prod/deploy/Caddyfile /etc/caddy/Caddyfile
 
 systemctl daemon-reload
 systemctl enable mcx-token-refresh mcx-live-feed mcx-dashboard mcx-data-refresh.timer mcx-morning-signal.timer \
   mcx-weekgap-entry.timer mcx-weekgap-close.timer mcx-pnl-log.timer mcx-live-feed-premarket.timer \
-  mcx-autotrade-morning.timer mcx-autotrade-evening.timer
+  mcx-autotrade-morning.timer mcx-autotrade-evening.timer mcx-oj-signal.timer
 systemctl restart mcx-token-refresh mcx-dashboard
 # Never cut the live tick feed during market hours (Mon-Fri 09:00-23:55 IST, the US-DST close): the running process keeps the code it
 # started with, and it restarts itself nightly at the day rollover, which is when new feed code goes live.
@@ -45,8 +46,9 @@ else
   systemctl restart mcx-live-feed
 fi
 systemctl start mcx-data-refresh.timer mcx-morning-signal.timer mcx-weekgap-entry.timer mcx-weekgap-close.timer mcx-pnl-log.timer mcx-live-feed-premarket.timer \
-  mcx-autotrade-morning.timer mcx-autotrade-evening.timer
+  mcx-autotrade-morning.timer mcx-autotrade-evening.timer mcx-oj-signal.timer
 [ -f prod_models/latest.pkl ] || echo "WARN: prod_models/latest.pkl missing — run prod/deploy/push_model.sh locally"
+ls prod_models/oj_monthly_*.pkl >/dev/null 2>&1 || echo "WARN: no prod_models/oj_monthly_*.pkl — OJ signal blocked until push_model.sh copies one"
 [ -f prod_models/week_pulse_latest.pkl ] || echo "WARN: prod_models/week_pulse_latest.pkl missing — WeekGap timers will skip until it is copied"
 systemctl reload caddy
 

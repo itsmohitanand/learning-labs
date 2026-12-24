@@ -72,9 +72,12 @@ bash prod/deploy/push_model.sh
 ### 2. Daily on Hetzner (systemd timers, Mon–Fri IST — all automatic)
 - 07:50 / 14:05 / 15:10 / 23:45 — data refresh (IEX DAM/RTM/GDAM + Open-Meteo).
 - 09:10 (+retries to 09:40) — MorningPulse signal, `data/prod_runs/signal_<date>.json`.
-- 09:28 and 23:00 — auto-trader (`prod/tech/autotrade/`): real 1-lot orders. Stop: `touch data/prod_runs/KILL_SWITCH`.
+- 23:05 — OvernightJump signal, `data/prod_runs/oj_signal_<date>.json` (refreshes IEX first).
+- 09:28 and 23:00 — auto-trader (`prod/tech/autotrade/`): real 1-lot orders for MorningPulse and, when flat, OvernightJump
+  (enter ~23:20, exit 09:30). Stop: `touch data/prod_runs/KILL_SWITCH`.
 - Check it: `uv run python -m prod.jobs.local.job_autotrade status`; log in `data/prod_runs/autotrade_log.jsonl`.
-- A model from an earlier month is still used (with a reminder); push a new one each month.
+- A model from an earlier month is still used (with a reminder); push new ones each month: `train_monthly_model`,
+  `uv run python -m prod.jobs.training.train_oj_monthly`, then `bash prod/deploy/push_model.sh` (sends both).
 
 ### Live PnL log (dashboard "Cumulative PnL")
 - Every ELECDMBL fill (Dhan trade history + today's trade book, with itemised charges) is kept in
