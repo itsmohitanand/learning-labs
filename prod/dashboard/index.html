@@ -307,18 +307,18 @@
           · P(up) {{ (shapData.pBase * 100).toFixed(0) }}% → {{ (shapData.p * 100).toFixed(1) }}%
         </span>
       </div>
-      <div v-for="r in shapData.rows" :key="r.feature" style="display:grid; grid-template-columns: 210px 1fr 1fr 150px; align-items:center; gap:6px; font-size:12px; margin:3px 0;">
-        <span :title="r.feature" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{{ r.feature }}</span>
+      <div v-for="r in shapData.rows" :key="r.name" style="display:grid; grid-template-columns: 270px 1fr 1fr 120px; align-items:center; gap:6px; font-size:12px; margin:3px 0;">
+        <span :title="r.key" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{{ r.name }} <span class="muted" v-if="r.value">({{ r.value }})</span></span>
         <div style="display:flex; justify-content:flex-end;"><div v-if="r.mu < 0" :style="{ width: (100 * -r.mu / shapData.max) + '%', height: '12px', background: 'var(--red)', borderRadius: '2px 0 0 2px' }"></div></div>
         <div style="display:flex;"><div v-if="r.mu > 0" :style="{ width: (100 * r.mu / shapData.max) + '%', height: '12px', background: 'var(--green)', borderRadius: '0 2px 2px 0' }"></div></div>
-        <span class="muted" style="font-variant-numeric: tabular-nums;" :title="'± ' + r.mu_se + ' (sampling error) · P(up) ' + sign(r.p_up * 100) + Math.abs(r.p_up * 100).toFixed(1) + ' pts · typical value ' + r.bg_median.toFixed(2)">
-          <span :class="r.mu < 0 ? 'neg' : 'pos'">{{ sign(r.mu) }}{{ Math.abs(Math.round(r.mu)) }}</span> · val {{ Math.abs(r.value) >= 100 ? Math.round(r.value) : r.value.toFixed(2) }}
+        <span class="muted" style="font-variant-numeric: tabular-nums;" :title="'P(up) effect ' + sign(r.p_up * 100) + Math.abs(r.p_up * 100).toFixed(1) + ' pts'">
+          <span :class="r.mu < 0 ? 'neg' : 'pos'">{{ sign(r.mu) }}{{ Math.abs(Math.round(r.mu)) }}</span> ±{{ Math.round(r.mu_se) }}
         </span>
       </div>
       <div class="sub">
         Other {{ shapData.nRest }} features together: {{ sign(shapData.rest) }}₹{{ fmt(Math.abs(shapData.rest)) }}.
         Red pushes the predicted ΔDAM down, green up; average day = mean forecast over {{ shapData.nBg }} days of the past year.
-        Hover a value for its ± error, P(up) effect and typical value. {{ shapData.secs }}s, {{ shapData.nEvals }} model evaluations.
+        ± is the sampling error; hover for the effect on P(up). {{ shapData.secs }}s, {{ shapData.nEvals }} model evaluations.
       </div>
     </div>
 
@@ -564,10 +564,11 @@ createApp({
     shapData() {
       const s = this.state.shap;
       if (!s || !s.features || s.trade_date !== (this.state.signal || {}).trade_date) return null;
-      const top = s.features.slice(0, 12);
-      const rest = s.features.slice(12).reduce((a, r) => a + r.mu, 0);
+      const all = s.display || s.features.map(r => ({ name: r.feature, key: r.feature, value: '', mu: r.mu, mu_se: r.mu_se, p_up: r.p_up }));
+      const top = all.slice(0, 12);
+      const rest = all.slice(12).reduce((a, r) => a + r.mu, 0);
       return {
-        rows: top, max: Math.max(...top.map(r => Math.abs(r.mu)), 1), rest, nRest: s.features.length - top.length,
+        rows: top, max: Math.max(...top.map(r => Math.abs(r.mu)), 1), rest, nRest: all.length - top.length,
         base: s.base_mu, mu: s.mu, pBase: s.base_p_up, p: s.p_up, nBg: s.n_background, secs: s.seconds, nEvals: s.n_evals,
       };
     },

@@ -45,7 +45,7 @@ def main() -> int:
         model, feature_cols,
         row.select(feature_cols).to_numpy()[0], float(row["vol14_ddam"][0]),
         hist.select(feature_cols).to_numpy(), hist["vol14_ddam"].to_numpy(),
-        n_pairs=args.pairs,
+        n_pairs=args.pairs, trade_date=day,
     )
     sig = json.loads(sig_path.read_text())
     res.update(trade_date=day.isoformat(), signal_mu=sig.get("mu_rs_mwh"),
@@ -56,8 +56,8 @@ def main() -> int:
     tmp.write_text(json.dumps(res, indent=2), encoding="utf-8")
     tmp.replace(out)
     print(f"{out}: mu {res['mu']} = base {res['base_mu']} + contributions; {res['n_evals']} evals in {res['seconds']}s")
-    for d in res["features"][:8]:
-        print(f"  {d['feature']:<26} {d['mu']:+8.1f} ₹/MWh  (value {d['value']:.2f})")
+    for d in res["display"][:10]:
+        print(f"  {d['name']:<38} {d['mu']:+8.1f} ±{d['mu_se']:<5} ₹/MWh  ({d['value']})")
     return 0
 
 

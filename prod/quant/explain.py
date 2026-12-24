@@ -21,6 +21,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from prod.quant.feature_labels import GROUPS, display_value, label
 from prod.quant.models import DeltaDAMModel
 from prod.quant.models.delta_dam import build_stage2_context
 from prod.quant.predictors.cfm import _sample_heun
@@ -120,6 +121,7 @@ def shapley_permutation(
         "se_mu": pair_mu.std(0, ddof=1) / np.sqrt(n_pairs), "se_p": pair_p.std(0, ddof=1) / np.sqrt(n_pairs),
         "base_mu": float(mu[:, 0].mean()), "base_p": float(pup[:, 0].mean()),
         "f_mu": float(mu[0, -1]), "f_p": float(pup[0, -1]), "n_evals": int(rows.shape[0]),
+        "pair_mu": pair_mu, "pair_p": pair_p,
     }
 
 
@@ -134,6 +136,7 @@ def explain_forecast(
     n_background: int = 64,
     n_pairs: int = 40,
     seed: int = 0,
+    trade_date=None,
 ) -> dict:
     """SHAP attributions of today's mu and P(up), features sorted by |contribution to mu|."""
     t0 = time.time()
@@ -152,6 +155,7 @@ def explain_forecast(
         for j, (nm, v) in enumerate(zip(names, x))
     ]
     rows.sort(key=lambda d: -abs(d["mu"]))
+    display = grouped_display(names, x, r["pair_mu"], r["pair_p"], trade_date)
     return {
         "method": "permutation SHAP, antithetic, end-to-end (XGB + NN -> CFM, both branches), common random numbers",
         "base_mu": round(r["base_mu"], 2), "mu": round(r["f_mu"], 2),
@@ -159,4 +163,29 @@ def explain_forecast(
         "n_background": int(len(bg)), "n_permutations": 2 * n_pairs, "n_evals": r["n_evals"],
         "seconds": round(time.time() - t0, 1),
         "features": rows,
+        "display": display,
     }
+
+
+def grouped_display(names, x, pair_mu, pair_p, trade_date=None) -> list[dict]:
+    """Readable rows: one-hot calendar columns merged into one fact (group value = sum of members' values,
+    error from the per-sample sums), others renamed. Sorted by |contribution to mu|."""
+    idx = {n: i for i, n in enumerate(names)}
+    values = {n: float(v) for n, v in zip(names, x)}
+    in_group = {m for members in GROUPS.values() for m in members}
+    items = [(g, [idx[m] for m in members if m in idx]) for g, members in GROUPS.items()]
+    items += [(n, [idx[n]]) for n in names if n not in in_group]
+    n_pairs = pair_mu.shape[0]
+    out = []
+    for name, cols in items:
+        if not cols:
+            continue
+        pm, pp = pair_mu[:, cols].sum(1), pair_p[:, cols].sum(1)
+        out.append({
+            "name": name if name in GROUPS else label(name), "key": name,
+            "value": display_value(name, values, trade_date),
+            "mu": round(float(pm.mean()), 2), "mu_se": round(float(pm.std(ddof=1) / np.sqrt(n_pairs)), 2),
+            "p_up": round(float(pp.mean()), 4), "p_up_se": round(float(pp.std(ddof=1) / np.sqrt(n_pairs)), 4),
+        })
+    out.sort(key=lambda d: -abs(d["mu"]))
+    return out
