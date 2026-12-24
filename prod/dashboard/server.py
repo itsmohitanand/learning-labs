@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import argparse
 import base64
+import dataclasses
 import datetime as dt
 import hmac
 import json
 import os
+import shutil
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,7 +29,7 @@ import polars as pl
 
 from prod.tech.config import DATA_DIR, IEX_DIR, PROD_REPORTS_DIR, REPO_ROOT
 from prod.tech.costs import CONTRACT, exact_leg_fees_rs
-from prod.tech.excom import DhanExCom, _load_dotenv
+from prod.tech.excom import KILL_SWITCH_PATH, DhanExCom, _load_dotenv
 from prod.tech.autotrade.state import load_position
 from prod.tech.pnl_log import TRADES_PATH, candle_closes, feed_mids, fill_mark_gaps, month_pnl_curve, refresh_trade_log
 from prod.tech.gcs_sync import INPUT_FILES, SYNC_STATUS_PATH, inspect_input_file, sync_all_inputs
@@ -295,6 +297,9 @@ class StateProvider:
             "overnight_jump": self._overnight_jump_state(q),
             "week_gap": self._week_gap_state(q),
             "dhan_token": self._dhan_token_state(),
+            "system": self._system_state(),
+            "kill_switch": KILL_SWITCH_PATH.exists(),
+            "strategies": self._strategies_state(),
             "oof_scatter": self._oof_scatter(),
             "pnl": self._pnl_state(dhan, q),
             "series": series,
@@ -438,6 +443,50 @@ class StateProvider:
             live_net = round(side * (mark - ep) * CONTRACT.lot_mwh * lots - fee, 1)
         st["live_net_rs"] = live_net
         return st
+
+    def _system_state(self) -> dict:
+        """Server health for the header pill: RAM, disk, load. /proc and statvfs only (cheap), cached 30 s."""
+        now = time.monotonic()
+        cached = getattr(self, "_sys_cache", None)
+        if cached and now - cached[0] < 30:
+            return cached[1]
+        out: dict = {}
+        try:
+            mem = {k: int(v.split()[0]) for k, v in (ln.split(":", 1) for ln in Path("/proc/meminfo").read_text().splitlines()[:5])}
+            out["ram_used_gb"] = round((mem["MemTotal"] - mem["MemAvailable"]) / 1048576, 1)
+            out["ram_total_gb"] = round(mem["MemTotal"] / 1048576, 1)
+        except Exception:  # noqa: BLE001  (not Linux)
+            pass
+        du = shutil.disk_usage("/")
+        out.update(disk_pct=round(100 * du.used / du.total), disk_free_gb=round(du.free / 1e9, 1),
+                   load=round(os.getloadavg()[0], 2), cpus=os.cpu_count())
+        self._sys_cache = (now, out)
+        return out
+
+    def _strategies_state(self) -> dict:
+        """Auto-trader position (which strategy holds the lot) and today's DAM15 numbers from its log."""
+        from prod.tech.autotrade.state import LOG_PATH
+        pos = load_position()
+        d15 = None
+        if LOG_PATH.exists():
+            with LOG_PATH.open("rb") as fh:  # the log is small, but read only its tail
+                fh.seek(max(0, LOG_PATH.stat().st_size - 20000))
+                lines = fh.read().decode("utf-8", errors="ignore").splitlines()[1:]
+            for ln in reversed(lines):
+                if '"DAM15_SIGNAL"' in ln or '"AFTERNOON_' in ln:
+                    try:
+                        e = json.loads(ln)
+                    except Exception:  # noqa: BLE001
+                        continue
+                    if d15 is None:
+                        d15 = {}
+                    if e["event"] == "DAM15_SIGNAL" and "dam_today" not in d15:
+                        d15.update({k: e.get(k) for k in ("ts", "dam_today", "dam_tomorrow", "first_seen")})
+                    elif e["event"].startswith("AFTERNOON_") and "action" not in d15:
+                        d15.update(action=e.get("action"), why=e.get("why"))
+                    if "dam_today" in d15 and "action" in d15:
+                        break
+        return {"position": dataclasses.asdict(pos) if pos else None, "dam15": d15}
 
     def _dhan_token_state(self) -> dict:
         """Token health from .env (expiry claim only) plus the renewal daemon's last status."""

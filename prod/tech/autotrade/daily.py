@@ -169,7 +169,9 @@ def wait_for_dam(today: dt.date, until: dt.time) -> tuple[float | None, float | 
 
 def _afternoon(broker, pos, today) -> str:
     holding_d15 = pos is not None and pos.strategy == "D15" and pos.entry_date < today.isoformat()
-    if pos is not None and not holding_d15:
+    if pos is not None and not holding_d15:  # no trade; still record today's numbers once (dashboard)
+        d0, d1 = fetch_dam(today)
+        log("DAM15_SIGNAL", dam_today=d0, dam_tomorrow=d1, first_seen=dt.datetime.now().strftime("%H:%M") if d1 else None)
         return _done("afternoon", "NONE", f"holding a {pos.strategy} position: no DAM15 today", notify_it=False)
     front = front_contract(today)
     d0, d1, seen = wait_for_dam(today, until=D15_EXIT[0] if holding_d15 else D15_GIVE_UP)

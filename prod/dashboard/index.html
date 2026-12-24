@@ -18,6 +18,7 @@
     button.active { background: var(--blue); color: #fff; border-color: var(--blue); }
     button:disabled { opacity: 0.55; cursor: not-allowed; }
     .pill { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); }
+    .nw { white-space: nowrap; } .alerts { border-color: var(--red); }
     .pos { color: var(--green); } .neg { color: var(--red); } .warn { color: var(--amber); } .muted { color: var(--muted); }
     .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
     .grid-2 { display: grid; grid-template-columns: 1.5fr 1fr; gap: 12px; margin-bottom: 14px; }
@@ -51,10 +52,18 @@
             :class="state.dhan_token.hours_left == null || state.dhan_token.hours_left <= 0 ? 'neg' : (state.dhan_token.hours_left < 6 ? 'warn' : 'muted')">
         Token {{ state.dhan_token.hours_left == null ? '?' : (state.dhan_token.hours_left <= 0 ? 'EXPIRED' : state.dhan_token.hours_left + 'h') }}
       </span>
+      <span v-if="state.system" class="pill" :class="sysWarn ? 'warn' : 'muted'"
+            :title="'free disk ' + state.system.disk_free_gb + ' GB · ' + state.system.cpus + ' CPUs'">
+        <template v-if="state.system.ram_total_gb">RAM {{ state.system.ram_used_gb }}/{{ state.system.ram_total_gb }}G · </template>Disk {{ state.system.disk_pct }}% · Load {{ state.system.load }}
+      </span>
     </div>
   </header>
 
   <template v-if="tab === 'trading'">
+    <div class="card alerts" v-if="alerts.length">
+      <div class="label neg">Needs attention</div>
+      <div v-for="a in alerts" :key="a" class="neg">⚠ {{ a }}</div>
+    </div>
     <div class="grid" v-if="state.position">
       <div class="card">
         <div class="label">Position ({{ state.position.product }})</div>
@@ -82,11 +91,11 @@
         <div class="label">Expected ΔDAM (EW 730d)</div>
         <div class="val">
           <span v-if="state.signal?.mu_rs_mwh == null" class="muted">Pending (10:00 IST)</span>
-          <span v-else :class="state.signal.mu_rs_mwh < 0 ? 'neg' : 'pos'">
+          <span v-else class="nw" :class="state.signal.mu_rs_mwh < 0 ? 'neg' : 'pos'">
             {{ sign(state.signal.mu_rs_mwh) }}₹{{ fmt(Math.abs(state.signal.mu_rs_mwh)) }}/MWh
           </span>
           <span v-if="state.ddr?.actual_delta_dam !== null && state.ddr?.actual_delta_dam !== undefined"
-                style="font-size:13px; font-weight:600; margin-left:6px;"
+                style="font-size:13px; font-weight:600; margin-left:6px;" class="nw"
                 :class="state.ddr.actual_delta_dam < 0 ? 'neg' : 'pos'">
             (Actual: {{ sign(state.ddr.actual_delta_dam) }}₹{{ fmt(Math.abs(state.ddr.actual_delta_dam)) }})
           </span>
@@ -336,50 +345,86 @@
     </div>
 
     <div class="card">
-      <div class="label">OvernightJumpXGB (Paper Trading · 23:20 → 10:00 IST · Independent of Live MorningPulse)</div>
+      <div class="label">Live auto-trader · 1 lot · MorningPulse (09:30) → DAM15 (16:00) → OvernightJump (23:20)</div>
       <table>
         <tbody>
           <tr>
-            <th>Paper Position</th>
+            <th>Lot held by</th>
             <td>
-              <template v-if="state.overnight_jump?.open_position">
-                <span :class="state.overnight_jump.open_position.side > 0 ? 'pos' : 'neg'">
-                  <strong>{{ state.overnight_jump.open_position.side > 0 ? 'LONG' : 'SHORT' }} {{ state.overnight_jump.open_position.lots }} Lot</strong>
-                </span>
-                @ ₹{{ fmt(state.overnight_jump.open_position.entry_px) }}
-                · Live Paper PnL:
-                <strong :class="state.overnight_jump.live_net_rs >= 0 ? 'pos' : 'neg'">
-                  {{ sign(state.overnight_jump.live_net_rs) }}₹{{ fmt(Math.abs(state.overnight_jump.live_net_rs)) }}
-                </strong>
-                <span class="muted"> (Exit: {{ state.overnight_jump.open_position.planned_exit }})</span>
+              <template v-if="state.strategies?.position">
+                <strong>{{ {MP: 'MorningPulse', OJ: 'OvernightJump', D15: 'DAM15'}[state.strategies.position.strategy] || state.strategies.position.strategy }}</strong>
+                · <span :class="state.strategies.position.side > 0 ? 'pos' : 'neg'"><strong>{{ state.strategies.position.side > 0 ? 'LONG' : 'SHORT' }} {{ state.strategies.position.lots }}</strong></span>
+                {{ state.strategies.position.symbol }} @ ₹{{ fmt(state.strategies.position.entry_px) }}
+                <span class="muted">(since {{ state.strategies.position.entry_date }}<template v-if="state.strategies.position.exit_overdue"> · <span class="neg">exit overdue</span></template>)</span>
               </template>
-              <span v-else class="muted">FLAT (0 paper lots)</span>
+              <span v-else class="muted">FLAT</span>
             </td>
           </tr>
           <tr>
-            <th>Latest OJ Signal</th>
+            <th>OJ tonight</th>
             <td>
-              <template v-if="state.overnight_jump?.last_signal">
-                <span :class="state.overnight_jump.last_signal.pred_rs_mwh >= 0 ? 'pos' : 'neg'">
-                  <strong>{{ sign(state.overnight_jump.last_signal.pred_rs_mwh) }}₹{{ fmt(Math.abs(state.overnight_jump.last_signal.pred_rs_mwh)) }}/MWh</strong>
-                </span>
-                · {{ state.overnight_jump.last_signal.signal_reason }}
-                <span class="muted"> ({{ state.overnight_jump.last_signal.scored_at }} · Eve RTM spd: ₹{{ fmt(state.overnight_jump.last_signal.rtm_eve_spd_live) }})</span>
+              <template v-if="ojSig && ojSig.status === 'OK'">
+                <span class="nw" :class="ojSig.pred_rs_mwh >= 0 ? 'pos' : 'neg'"><strong>{{ sign(ojSig.pred_rs_mwh) }}₹{{ fmt(Math.abs(ojSig.pred_rs_mwh)) }}/MWh</strong></span>
+                · {{ ojSig.signal_side > 0 ? 'BUY signal' : ojSig.signal_side < 0 ? 'SELL signal' : 'no trade (needs ±₹' + ojSig.threshold_rs_mwh + ')' }}
+                <span class="muted">({{ ojSig.trade_date }} {{ (ojSig.scored_at || '').slice(11, 16) }} · {{ ojSig.model }} · 09:30 price ₹{{ fmt(ojSig.data_check?.price_0930) }} from {{ ojSig.data_check?.price_0930_source }})</span>
               </template>
-              <span v-else class="muted">Pending (scores at 23:20 IST)</span>
+              <span v-else-if="ojSig" class="neg"><strong>{{ ojSig.status }}</strong> ({{ ojSig.trade_date }}) — {{ ojSig.reason }}</span>
+              <span v-else class="muted">Pending (scores at 23:05 IST)</span>
+            </td>
+          </tr>
+          <tr v-if="ojSig?.data_check">
+            <th>OJ inputs</th>
+            <td :class="ojSig.data_check.complete && !(ojSig.missing_features || []).length ? 'muted' : 'neg'">
+              DAM today {{ ojSig.data_check.dam_today ? '✓' : '✗' }} · DAM tomorrow {{ ojSig.data_check.dam_tomorrow ? '✓' : '✗' }}
+              · RTM {{ ojSig.data_check.rtm_blocks }}/{{ ojSig.data_check.rtm_blocks_needed }} blocks
+              · 09:30 price {{ ojSig.data_check.price_0930 ? '✓' : '✗' }}
+              · model inputs {{ (ojSig.missing_features || []).length ? 'missing: ' + ojSig.missing_features.join(', ') : '✓ all present' }}
             </td>
           </tr>
           <tr>
-            <th>Realized Paper PnL</th>
+            <th>DAM15 today</th>
             <td>
-              <span :class="(state.overnight_jump?.realized_net_rs || 0) >= 0 ? 'pos' : 'neg'">
-                <strong>{{ sign(state.overnight_jump?.realized_net_rs || 0) }}₹{{ fmt(Math.abs(state.overnight_jump?.realized_net_rs || 0)) }}</strong>
-              </span>
-              <span class="muted"> ({{ (state.overnight_jump?.closed_trades || []).length }} closed paper trades)</span>
+              <template v-if="d15 && d15.dam_tomorrow != null">
+                DAM tomorrow ₹{{ fmt(d15.dam_tomorrow) }} vs today ₹{{ fmt(d15.dam_today) }}
+                = <span class="nw" :class="d15.dam_tomorrow - d15.dam_today >= 0 ? 'pos' : 'neg'"><strong>{{ sign(d15.dam_tomorrow - d15.dam_today) }}₹{{ fmt(Math.abs(d15.dam_tomorrow - d15.dam_today)) }}</strong></span>
+                <span class="muted">(needs ±₹500 · seen {{ d15.first_seen }} on {{ (d15.ts || '').slice(0, 10) }})</span>
+              </template>
+              <span v-else-if="d15 && d15.ts" class="neg">tomorrow's DAM not published by 18:00 ({{ (d15.ts || '').slice(0, 10) }})</span>
+              <span v-else class="muted">Pending (15:25 IST)</span>
+              <div v-if="d15?.action" class="sub">{{ d15.action }} — {{ d15.why }}</div>
             </td>
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <div class="card" v-if="ojShapData">
+      <div class="label" style="display:flex; justify-content:space-between; align-items:center;">
+        <span>Why tonight's OJ forecast · exact TreeSHAP (₹/MWh)</span>
+        <span style="text-transform:none; letter-spacing:0;">
+          average night <span class="nw">{{ sign(ojShapData.base) }}₹{{ fmt(Math.abs(ojShapData.base)) }}</span>
+          → tonight <strong class="nw" :class="ojShapData.mu < 0 ? 'neg' : 'pos'">{{ sign(ojShapData.mu) }}₹{{ fmt(Math.abs(ojShapData.mu)) }}</strong>
+        </span>
+      </div>
+      <svg :viewBox="'0 0 1100 ' + ojShapData.h" style="width:100%;" :style="{ height: ojShapData.h + 'px' }">
+        <g v-for="t in ojShapData.ticks" :key="t.v">
+          <line :x1="t.x" y1="4" :x2="t.x" :y2="ojShapData.h - 22" :stroke="t.v === 0 ? 'var(--muted)' : 'var(--grid)'" stroke-width="1" />
+          <text :x="t.x" :y="ojShapData.h - 8" text-anchor="middle" fill="var(--muted)" font-size="10">{{ t.v > 0 ? '+' : '' }}{{ t.v }}</text>
+        </g>
+        <g v-for="(r, i) in ojShapData.rows" :key="r.name">
+          <title>{{ r.key }}{{ r.seeds ? ' · seeds: ' + r.seeds.join(', ') : '' }}</title>
+          <text x="320" :y="i * 26 + 18" text-anchor="end" fill="var(--text)" font-size="12">{{ r.name }}<tspan v-if="r.value" fill="var(--muted)"> ({{ r.value }})</tspan></text>
+          <rect :x="Math.min(ojShapData.x0, r.x)" :y="i * 26 + 7" :width="Math.max(Math.abs(r.x - ojShapData.x0), 1)" height="14" rx="2"
+                :fill="r.mu < 0 ? 'var(--red)' : 'var(--green)'" :opacity="r.rest ? 0.35 : 0.8" />
+          <circle v-for="(sx, k) in r.sx" :key="k" :cx="sx" :cy="i * 26 + 14" r="2.2" fill="var(--text)" opacity="0.4" />
+          <g v-if="r.lo !== null" stroke="var(--text)" stroke-width="1.5">
+            <line :x1="r.lo" :y1="i * 26 + 14" :x2="r.hi" :y2="i * 26 + 14" />
+          </g>
+          <text x="950" :y="i * 26 + 18" font-size="12" font-weight="600" :fill="r.mu < 0 ? 'var(--red)' : 'var(--green)'">{{ sign(r.mu) }}{{ Math.abs(r.mu).toFixed(1) }}</text>
+          <text x="1010" :y="i * 26 + 18" font-size="11" fill="var(--muted)">{{ r.mu_se != null ? '±' + r.mu_se.toFixed(1) : '' }}</text>
+        </g>
+      </svg>
+      <div class="sub">Red pushes the overnight forecast down, green up. Bar = mean over the {{ ojShapData.nSeeds }} seed models (dots), ± = seed spread ÷ √{{ ojShapData.nSeeds }}. Average night = the model's mean forecast.</div>
     </div>
 
     <div class="card">
@@ -574,28 +619,38 @@ createApp({
       if (!p) return 0;
       return (p.pnl || 0) - (this.state.position?.est_fee_rs || 0);
     },
+    ojSig() { return this.state.overnight_jump?.last_signal || null; },
+    d15() { return this.state.strategies?.dam15 || null; },
+    ojShapData() {
+      const s = this.ojSig?.status === 'OK' ? this.ojSig.shap : null;
+      return s ? this.buildShap({ ...s, base_p_up: 0, p_up: 0 }) : null;
+    },
+    sysWarn() {
+      const y = this.state.system || {};
+      return (y.disk_pct || 0) >= 85 || (y.ram_total_gb && y.ram_used_gb / y.ram_total_gb >= 0.85) || (y.load || 0) >= 2 * (y.cpus || 1);
+    },
+    alerts() {
+      const out = [], st = this.state, today = (st.server_time || '').slice(0, 10);
+      const sig = st.signal;
+      if (sig && sig.status && !['OK', 'PENDING', 'WEEKEND_CLOSED'].includes(sig.status))
+        out.push('MorningPulse signal ' + sig.status + ': ' + (sig.reason || sig.signal_reason || ''));
+      const oj = this.ojSig;
+      if (oj && oj.trade_date === today && oj.status !== 'OK') out.push('OJ signal ' + oj.status + ': ' + oj.reason);
+      if (oj && oj.status === 'OK' && (oj.missing_features || []).length) out.push('OJ inputs missing: ' + oj.missing_features.join(', '));
+      if (st.strategies?.position?.exit_overdue) out.push('An exit did not fill: the position is still open, check Dhan');
+      const t = st.dhan_token;
+      if (t && (t.hours_left == null || t.hours_left < 6)) out.push('Dhan token: ' + (t.hours_left == null ? 'unknown' : t.hours_left + 'h left') + (t.error ? ' — ' + t.error : ''));
+      if (st.dhan_ok === false) out.push('Dhan API error: ' + (st.dhan_error || ''));
+      if (st.kill_switch) out.push('Kill switch is ON: the auto-trader will not trade');
+      const y = st.system || {};
+      if ((y.disk_pct || 0) >= 85) out.push('Disk ' + y.disk_pct + '% full (' + y.disk_free_gb + ' GB free)');
+      if (y.ram_total_gb && y.ram_used_gb / y.ram_total_gb >= 0.85) out.push('RAM ' + y.ram_used_gb + '/' + y.ram_total_gb + ' GB used');
+      return out;
+    },
     shapData() {
       const s = this.state.shap;
       if (!s || !(s.display || s.features) || s.trade_date !== (this.state.signal || {}).trade_date) return null;
-      const all = s.display || s.features.map(r => ({ name: r.feature, key: r.feature, value: '', mu: r.mu, mu_se: r.mu_se, p_up: r.p_up }));
-      const top = all.slice(0, 12);
-      const others = all.slice(12);
-      const nSeeds = top[0] && top[0].seeds ? top[0].seeds.length : 0;
-      const restSeeds = nSeeds ? top[0].seeds.map((_, k) => others.reduce((a, r) => a + r.seeds[k], 0)) : null;
-      const restMu = others.reduce((a, r) => a + r.mu, 0);
-      const sd = v => Math.sqrt(v.reduce((a, x) => a + (x - v.reduce((b, y) => b + y, 0) / v.length) ** 2, 0) / (v.length - 1));
-      const rows = top.concat([{ name: 'Other ' + others.length + ' features', key: 'sum of the remaining features', value: '', rest: true,
-        mu: restMu, mu_se: restSeeds ? sd(restSeeds) / Math.sqrt(nSeeds) : null, p_up: others.reduce((a, r) => a + r.p_up, 0), seeds: restSeeds }]);
-      const ext = Math.max(...rows.map(r => Math.max(Math.abs(r.mu) + 2 * (r.mu_se || 0), ...(r.seeds || []).map(Math.abs))), 1) * 1.05;
-      const step = [25, 50, 100, 150, 200, 250, 500, 1000, 2000].find(st => ext / 4 <= st) || 2000;
-      const lim = 4 * step, x0 = 335 + 300, sc = 300 / lim, X = v => x0 + v * sc;
-      return {
-        rows: rows.map(r => ({ ...r, x: X(r.mu), sx: (r.seeds || []).map(X),
-          lo: r.mu_se != null ? X(r.mu - r.mu_se) : null, hi: r.mu_se != null ? X(r.mu + r.mu_se) : null })),
-        ticks: [-4, -3, -2, -1, 0, 1, 2, 3, 4].map(k => ({ v: k * step, x: X(k * step) })),
-        x0, h: rows.length * 26 + 30, nSeeds,
-        base: s.base_mu, mu: s.mu, pBase: s.base_p_up, p: s.p_up, nBg: s.n_background, secs: s.seconds, nEvals: s.n_evals,
-      };
+      return this.buildShap(s);
     },
     distData() {
       const h = this.state.signal?.dist_hist, q = this.state.signal?.quantiles;
@@ -773,6 +828,28 @@ createApp({
     }
   },
   methods: {
+    buildShap(s) {
+      const all = s.display || s.features.map(r => ({ name: r.feature, key: r.feature, value: '', mu: r.mu, mu_se: r.mu_se, p_up: r.p_up }));
+      const top = all.slice(0, 12);
+      const others = all.slice(12);
+      const nSeeds = top[0] && top[0].seeds ? top[0].seeds.length : 0;
+      const restSeeds = nSeeds ? top[0].seeds.map((_, k) => others.reduce((a, r) => a + r.seeds[k], 0)) : null;
+      const restMu = others.reduce((a, r) => a + r.mu, 0);
+      const sd = v => Math.sqrt(v.reduce((a, x) => a + (x - v.reduce((b, y) => b + y, 0) / v.length) ** 2, 0) / (v.length - 1));
+      const rows = top.concat([{ name: 'Other ' + others.length + ' features', key: 'sum of the remaining features', value: '', rest: true,
+        mu: restMu, mu_se: restSeeds ? sd(restSeeds) / Math.sqrt(nSeeds) : null, p_up: others.reduce((a, r) => a + r.p_up, 0), seeds: restSeeds }]);
+      const ext = Math.max(...rows.map(r => Math.max(Math.abs(r.mu) + 2 * (r.mu_se || 0), ...(r.seeds || []).map(Math.abs))), 1) * 1.05;
+      const step = [1, 2, 5, 10, 25, 50, 100, 150, 200, 250, 500, 1000, 2000].find(st => ext / 4 <= st) || 2000;
+      const lim = 4 * step, x0 = 335 + 300, sc = 300 / lim, X = v => x0 + v * sc;
+      return {
+        rows: rows.map(r => ({ ...r, x: X(r.mu), sx: (r.seeds || []).map(X),
+          lo: r.mu_se != null ? X(r.mu - r.mu_se) : null, hi: r.mu_se != null ? X(r.mu + r.mu_se) : null })),
+        ticks: [-4, -3, -2, -1, 0, 1, 2, 3, 4].map(k => ({ v: k * step, x: X(k * step) })),
+        x0, h: rows.length * 26 + 30, nSeeds,
+        base: s.base_mu, mu: s.mu, pBase: s.base_p_up, p: s.p_up, nBg: s.n_background, secs: s.seconds, nEvals: s.n_evals,
+      };
+    },
+
     applyTheme() { document.documentElement.setAttribute('data-theme', this.theme); },
     toggleTheme() {
       this.theme = this.theme === 'dark' ? 'light' : 'dark';
