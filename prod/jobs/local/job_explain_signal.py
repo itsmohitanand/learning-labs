@@ -1,6 +1,6 @@
 """LOCAL JOB — SHAP attributions for today's MorningPulse forecast -> data/prod_runs/shap_<date>.json.
 
-Runs after the 10:00 IST signal (mcx-morning-signal.service ExecStartPost); takes 1-2 min on the server.
+Keeps only the latest day's file. Runs after the 10:00 IST signal (mcx-morning-signal.service ExecStartPost); takes 1-2 min on the server.
 Background: past days from the 12 months before the model's month (its training data).
 
 Usage:
@@ -56,6 +56,9 @@ def main() -> int:
     tmp = out.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(res, indent=2), encoding="utf-8")
     tmp.replace(out)
+    for old in PROD_REPORTS_DIR.glob("shap_*.json"):  # keep only the latest day's explanation
+        if old != out:
+            old.unlink(missing_ok=True)
     print(f"{out}: mu {res['mu']} = base {res['base_mu']} + contributions; {res['n_evals']} evals in {res['seconds']}s")
     for d in res["display"][:10]:
         print(f"  {d['name']:<38} {d['mu']:+8.1f} ±{d['mu_se']:<5} ₹/MWh  ({d['value']})")
