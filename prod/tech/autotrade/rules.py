@@ -86,6 +86,12 @@ def evening_action(pos: Position | None, today: dt.date) -> tuple[str, str]:
     return "EXIT", "scheduled exit at today's close"
 
 
+def hand_to_oj(pos: Position | None, oj_signal: dict | None) -> bool:
+    """An exit due tonight on the side and contract OJ wants anyway: keep the lot as tonight's OJ trade (no orders)."""
+    return bool(pos and oj_signal and oj_signal.get("status") == "OK" and oj_signal.get("signal_side") == pos.side
+                and str(oj_signal.get("security_id")) == str(pos.security_id))
+
+
 def oj_action(pos: Position | None, oj_signal: dict | None) -> tuple[str, str]:
     """Evening OvernightJump entry: only when flat (one lot at a time; MorningPulse positions come first)."""
     if pos is not None:

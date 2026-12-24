@@ -14,7 +14,7 @@ import os
 import time
 
 from prod.tech.autotrade.orders import Broker, work_order
-from prod.tech.autotrade.rules import Halt, Position, dam15_action, evening_action, morning_action, oj_action
+from prod.tech.autotrade.rules import Halt, Position, dam15_action, evening_action, hand_to_oj, morning_action, oj_action
 from prod.tech.autotrade.state import load_position, log, save_position
 from prod.tech.config import PROD_REPORTS_DIR
 from prod.tech.dhan_token import hours_until_expiry
@@ -26,7 +26,8 @@ from prod.tech.scrapers.fetch_iex_dam import fetch_range, parse_iex_date
 LOTS = 1
 MORNING = (dt.time(9, 30), dt.time(9, 50))   # order window start, deadline
 OJ_EXIT_BY = dt.time(9, 40)                  # last night's OJ lot is out by then, leaving MorningPulse 10 minutes
-EVENING = (dt.time(23, 0), dt.time(23, 12))  # MorningPulse exit
+EVENING = (dt.time(23, 0), dt.time(23, 17))  # MorningPulse exit
+OJ_SIGNAL_BY = dt.time(23, 10)               # an exit due tonight waits this long for OJ (same side: no orders at all)
 OJ_ENTRY = (dt.time(23, 15), dt.time(23, 27))
 # DAM15. To trade as soon as IEX publishes, move D15_EARLIEST earlier (e.g. 13:00): the entry is at
 # max(D15_EARLIEST, when tomorrow's DAM is first seen). The backtest used 16:00 (and 15:00-20:00 all worked).
@@ -201,8 +202,11 @@ def _afternoon(broker, pos, today) -> str:
 
 
 def _evening(broker, pos, sid, today) -> str:
-    # Flat: nothing to do before the OJ signal (~23:10). Holding: the MorningPulse exit at 23:00 comes first.
-    oj = wait_for_signal(today, until=dt.time(23, 22), prefix="oj_signal") if pos is None else None
+    # Flat: nothing to do before the OJ signal (~23:07). An exit due tonight first waits for OJ (until 23:10): if OJ wants
+    # the same side and contract, the lot is simply kept as tonight's OJ trade (no sell-and-buy-back).
+    exit_due = pos is not None and evening_action(pos, today)[0] == "EXIT"
+    oj = (wait_for_signal(today, until=dt.time(23, 22), prefix="oj_signal") if pos is None
+          else wait_for_signal(today, until=OJ_SIGNAL_BY, prefix="oj_signal") if exit_due else None)
     sid = sid or (oj or {}).get("security_id")
     if sid is None:
         return _done("evening", "NONE", "no position and no OJ signal", notify_it=False)
@@ -212,10 +216,18 @@ def _evening(broker, pos, sid, today) -> str:
     pos = reconcile(broker, pos, today)
     save_position(pos)
     action, why = evening_action(pos, today)
+    if action == "EXIT" and hand_to_oj(pos, oj):
+        was = pos.strategy
+        pos.strategy, pos.entry_date, pos.hold_through, pos.exit_overdue = "OJ", today.isoformat(), today.isoformat(), False
+        save_position(pos)
+        return _done("evening", "HANDOVER", f"{was} exit due, but OJ fires the same way (₹{oj['pred_rs_mwh']:+.0f}): "
+                                            f"lot kept as tonight's OJ trade, no orders")
     if action == "EXIT" and not _exit(broker, pos, "XE", EVENING[1], "evening", why):
         return "evening: exit not filled, no OJ tonight"
     if action == "EXIT":
         pos = None
+    if pos is not None:  # still holding (MP to a later close, DAM15 to tomorrow 15:30): no OJ tonight, nothing to wait for
+        return _done("evening", "NONE", why, notify_it=False)
     if oj is None:
         oj = wait_for_signal(today, until=dt.time(23, 22), prefix="oj_signal")
     action, why = oj_action(pos, oj)

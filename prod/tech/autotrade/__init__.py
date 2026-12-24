@@ -7,6 +7,10 @@ If MorningPulse fires in between, the lot goes to MorningPulse (kept if same sid
 OvernightJump (OJ): when flat after the evening run, enter at ~23:20 if the 23:05 OJ signal fires (|forecast| >= ₹15);
 exit at the next trading day's 09:30 — or keep the lot as that day's MorningPulse trade if MorningPulse fires the same way.
 
+No needless round trips: whenever one strategy's exit is due at the moment another wants the same side on the same contract,
+the lot is handed over instead of sold and bought back (morning: OJ/DAM15 -> MP; afternoon: DAM15 -> next day's DAM15;
+evening: MP/DAM15/OJ exit -> tonight's OJ).
+
 MorningPulse rules (the same as prod/quant/backtest.py, which is what was validated):
   * Flat + strong signal (|μ|·P >= 190) + delivery-month contract, not its expiry day  -> enter at 09:30.
   * Exit at the close of the first trading day after entry. Weekends and holidays need no calendar: the

@@ -89,6 +89,16 @@ def test_dam15_rules() -> None:
     assert at.oj_action(d15(), {"status": "OK", "signal_side": -1, "pred_rs_mwh": -20, "threshold_rs_mwh": 15})[0] == "NONE"
 
 
+def test_handover() -> None:
+    oj = lambda side, sid="584325": {"status": "OK", "signal_side": side, "pred_rs_mwh": 20.0 * side, "threshold_rs_mwh": 15, "security_id": sid}
+    assert at.hand_to_oj(pos(side=-1), oj(-1))                 # MP short exit due, OJ short: keep the lot
+    assert not at.hand_to_oj(pos(side=-1), oj(1))              # opposite: exit, then OJ enters
+    assert not at.hand_to_oj(pos(side=-1), oj(0))              # no OJ: exit
+    assert not at.hand_to_oj(pos(side=-1), oj(-1, sid="999"))  # other contract: exit
+    assert not at.hand_to_oj(pos(side=-1), None)
+    assert not at.hand_to_oj(None, oj(-1))
+
+
 def test_prices() -> None:
     assert at.limit_price("SELL", 5951, 5955, cross=False) == 5954
     assert at.limit_price("BUY", 5951, 5955, cross=False) == 5952
@@ -151,6 +161,7 @@ if __name__ == "__main__":
     test_rules()
     test_oj_rules()
     test_dam15_rules()
+    test_handover()
     test_prices()
     test_order_loop()
     print("all auto-trader tests passed")
