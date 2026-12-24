@@ -1,0 +1,14 @@
+[Unit]
+Description=WeekGap 10:05 IST paper signal/entry (WeekPulse 7-day model; writes data/prod_runs/wg_*; never places orders)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/mcx-trader
+Environment=TZ=Asia/Kolkata
+# Retries (10:35, 11:05) only run if today's WeekGap signal is not written yet.
+ExecCondition=/bin/sh -c 'test ! -f /opt/mcx-trader/data/prod_runs/wg_signal_$$(date +%%F).json'
+ExecCondition=/usr/bin/test -f /opt/mcx-trader/prod_models/week_pulse_latest.pkl
+ExecStart=/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_weekgap
+TimeoutStartSec=15min
+Nice=10

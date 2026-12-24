@@ -1,0 +1,11 @@
+[Unit]
+Description=WeekGap paper entry Mon-Fri 10:05 IST (+10:35, 11:05 retries) -> 04:35, 05:05, 05:35 UTC
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 04:35:00
+OnCalendar=Mon..Fri *-*-* 05:05:00
+OnCalendar=Mon..Fri *-*-* 05:35:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

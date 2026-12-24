@@ -23,10 +23,13 @@ cp prod/deploy/mcx-data-refresh.service /etc/systemd/system/
 cp prod/deploy/mcx-data-refresh.timer /etc/systemd/system/
 cp prod/deploy/mcx-morning-signal.service /etc/systemd/system/
 cp prod/deploy/mcx-morning-signal.timer /etc/systemd/system/
+cp prod/deploy/mcx-weekgap-entry.service prod/deploy/mcx-weekgap-entry.timer /etc/systemd/system/
+cp prod/deploy/mcx-weekgap-close.service prod/deploy/mcx-weekgap-close.timer /etc/systemd/system/
 cp prod/deploy/Caddyfile /etc/caddy/Caddyfile
 
 systemctl daemon-reload
-systemctl enable mcx-token-refresh mcx-live-feed mcx-dashboard mcx-data-refresh.timer mcx-morning-signal.timer
+systemctl enable mcx-token-refresh mcx-live-feed mcx-dashboard mcx-data-refresh.timer mcx-morning-signal.timer \
+  mcx-weekgap-entry.timer mcx-weekgap-close.timer
 systemctl restart mcx-token-refresh mcx-dashboard
 # Never cut the live tick feed during market hours (Mon-Fri 09:00-23:30 IST): the running process keeps the code it
 # started with, and it restarts itself nightly at the day rollover, which is when new feed code goes live.
@@ -36,8 +39,9 @@ if systemctl is-active --quiet mcx-live-feed && [ "$DOW" -le 5 ] && [ "$HM" -ge 
 else
   systemctl restart mcx-live-feed
 fi
-systemctl start mcx-data-refresh.timer mcx-morning-signal.timer
+systemctl start mcx-data-refresh.timer mcx-morning-signal.timer mcx-weekgap-entry.timer mcx-weekgap-close.timer
 [ -f prod_models/latest.pkl ] || echo "WARN: prod_models/latest.pkl missing — run prod/deploy/push_model.sh locally"
+[ -f prod_models/week_pulse_latest.pkl ] || echo "WARN: prod_models/week_pulse_latest.pkl missing — WeekGap timers will skip until it is copied"
 systemctl reload caddy
 
 systemctl status --no-pager mcx-token-refresh mcx-live-feed mcx-dashboard

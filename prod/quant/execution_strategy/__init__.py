@@ -10,6 +10,7 @@ from prod.quant.execution_strategy.overnight_jump import (
     OvernightJumpStrategy,
     OvernightJumpStrategyConfig,
 )
+from prod.quant.execution_strategy.week_gap import WeekGapConfig, WeekGapDecision, WeekGapStrategy
 
 __all__ = [
     "MorningPulseConfig",
@@ -18,4 +19,7 @@ __all__ = [
     "OvernightJumpStrategy",
     "OvernightJumpStrategyConfig",
     "SignalDecision",
+    "WeekGapConfig",
+    "WeekGapDecision",
+    "WeekGapStrategy",
 ]

@@ -1,0 +1,11 @@
+[Unit]
+Description=WeekGap 23:20 IST paper close (counts a holding day; exits on the 2nd trading day; never places orders)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/mcx-trader
+Environment=TZ=Asia/Kolkata
+ExecStart=/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_weekgap --close
+TimeoutStartSec=5min
+Nice=10

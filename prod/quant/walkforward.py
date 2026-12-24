@@ -68,8 +68,14 @@ def iter_folds(
     *,
     start_date: dt.date,
     min_train_rows: int = 180,
+    horizon_days: int = 1,
 ) -> list[tuple[WalkForwardFold, np.ndarray, np.ndarray]]:
-    """Build ordered `(fold, train_mask, test_mask)` tuples with zero lookahead."""
+    """Build ordered `(fold, train_mask, test_mask)` tuples with zero lookahead.
+
+    `horizon_days`: the target of a row dated d is fully known once DAM(d + horizon_days) is published (on day
+    d + horizon_days - 1, 15:00). A training row is used only if that happens before the fold starts:
+    d + horizon_days - 1 < fold start. 1 (next-day ΔDAM) reproduces the plain `d < fold start` split.
+    """
     d_ord = np.array([d.toordinal() for d in dates], dtype=np.float64)
     labels = np.array([period_label(d, freq) for d in dates])
     min_label = period_label(start_date, freq)
@@ -77,7 +83,7 @@ def iter_folds(
     folds = []
     for lbl in sorted(set(l for l in labels if l >= min_label)):
         start, end = period_bounds(lbl, freq)
-        tr = d_ord < start.toordinal()
+        tr = d_ord + (horizon_days - 1) < start.toordinal()
         te = labels == lbl
         if tr.sum() >= min_train_rows and te.sum() > 0:
             folds.append((WalkForwardFold(lbl, start, end), tr, te))
@@ -92,6 +98,7 @@ def run_stage1_oof(
     *,
     freq: FoldFreq = "monthly",
     oof_start: dt.date = dt.date(2023, 1, 1),
+    horizon_days: int = 1,
 ) -> pl.DataFrame:
     """Expanding walk-forward Stage-1 OOF for Raw & Rank-Gauss branches."""
     X_all = df.select(feat_cols).to_numpy().astype(np.float64)
@@ -103,7 +110,7 @@ def run_stage1_oof(
     cap_f = df["d15_cap_frac"].to_numpy().astype(np.float64)
 
     rows = []
-    for fi, (fold, tr, te) in enumerate(iter_folds(dates, freq, start_date=oof_start)):
+    for fi, (fold, tr, te) in enumerate(iter_folds(dates, freq, start_date=oof_start, horizon_days=horizon_days)):
         w_ew = ew_weights(d_ord[tr], cfg.ew_half_life_days)
         ytr = y_all[tr]
 
@@ -141,6 +148,7 @@ def run_stage2_oof(
     *,
     freq: FoldFreq = "monthly",
     eval_start: dt.date = dt.date(2024, 1, 1),
+    horizon_days: int = 1,
 ) -> dict:
     """Expanding walk-forward Stage-2B (Raw + Rank-Gauss PIT-CFM -> 50/50 Mixture)."""
     dates = s1["date"].to_list()
@@ -156,7 +164,7 @@ def run_stage2_oof(
     yb_g = s1["g_blend"].to_numpy()
 
     S_raw_l, S_g_l, yt_l, yc_l, dt_l = [], [], [], [], []
-    for fi, (_, tr, te) in enumerate(iter_folds(dates, freq, start_date=eval_start)):
+    for fi, (_, tr, te) in enumerate(iter_folds(dates, freq, start_date=eval_start, horizon_days=horizon_days)):
         w_ew = ew_weights(d_ord[tr], cfg.ew_half_life_days)
 
         cfm_r = JaxResidualCFM(

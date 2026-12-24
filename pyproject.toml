@@ -13,4 +13,5 @@ dependencies = [
     "xgboost>=3.4.1",
     "xlrd>=2.0.2",
     "dhanhq>=2.3.0",
+    "fastexcel>=0.22.0",
 ]

@@ -102,7 +102,8 @@ def refresh_weather(bucket: str | None = None) -> dict[str, object]:
 
     # Model inputs come from the previous-runs API (forecasts issued 1/3/5/7 days before each date), exactly as the
     # training history in rldc_prevruns_daily was built. The live forecast above is only kept as a raw snapshot.
-    daily = fetch_recent((today - dt.timedelta(days=3)).isoformat(), (today + dt.timedelta(days=2)).isoformat())
+    # today+7: WeekPulse needs the forecasts issued today for t+1..t+7 (lead j for day t+j).
+    daily = fetch_recent((today - dt.timedelta(days=3)).isoformat(), (today + dt.timedelta(days=7)).isoformat())
 
     snap_dir = WEATHER_DIR / "open_meteo_live"
     snap_dir.mkdir(parents=True, exist_ok=True)

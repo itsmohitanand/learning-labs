@@ -1,0 +1,9 @@
+[Unit]
+Description=WeekGap paper close Mon-Fri 23:20 IST -> 17:50 UTC
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 17:50:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target
