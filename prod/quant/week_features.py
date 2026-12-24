@@ -13,7 +13,6 @@ Matches analysis/scripts/week_ahead_dam.build (validated in the research walk-fo
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 from pathlib import Path
 
@@ -135,7 +134,3 @@ def join_week_features(feats: pl.DataFrame, week: pl.DataFrame) -> pl.DataFrame:
 
 def week_feature_cols(feat_cols: list[str]) -> list[str]:
     return list(feat_cols) + WEEK_WINDOW_COLS
-
-
-def last_window_day(t: dt.date, k: int = WEEK_K) -> dt.date:
-    return t + dt.timedelta(days=k)

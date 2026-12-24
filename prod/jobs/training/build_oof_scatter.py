@@ -1,6 +1,6 @@
 """Training Job 4: Rebuild walk-forward OOF ΔDAM predictions for the dashboard scatter.
 
-Runs the same Stage-1 -> Stage-2B walk-forward as `train_model` (no MCX backtest, no model save) and writes:
+Runs the same Stage-1 -> Stage-2B walk-forward as `train_and_eval` (no MCX backtest, no model save) and writes:
   - data/mcx/oof_predictions_<freq>.parquet  (monthly folds by default; date, y_true, mu, sd, p_win, quantiles)
   - prod/dashboard/oof_scatter.json           (committed; served by the dashboard on Hetzner)
 

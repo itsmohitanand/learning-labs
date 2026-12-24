@@ -21,14 +21,14 @@ prod/
 │   └── builder.py             # build_and_save_training_dataset, build_live_feature_row, build_and_save_mcx_panel
 ├── deploy/                    # Hetzner systemd units, Caddyfile & setup_hetzner.sh
 │   ├── mcx-data-refresh.timer # 07:50, 14:05, 15:10, 23:45 IST (02:20, 08:35, 09:40, 18:15 UTC)
-│   ├── mcx-morning-signal.timer # Mon-Fri 10:00 IST dry-run signal_<date>.json (+10:30/11:00 retries)
+│   ├── mcx-morning-signal.timer # Mon-Fri 09:10 IST signal_<date>.json (+09:20/09:30/09:40 retries)
+│   ├── mcx-autotrade-*.timer  # Mon-Fri 09:28 (enter / extend / early exit) and 23:00 IST (exit) — LIVE orders
 │   ├── push_model.sh          # Copy gitignored prod_models/latest.pkl to Hetzner (run after each retrain)
 │   └── ...
 ├── jobs/                      # Thin CLI entrypoints only (all logic lives in modules)
-│   ├── crontab.example        # Mon-Fri 10:00/12:00/14:00 IST + monthly (1st) month-aligned retrain
-│   ├── training/              # download_training_data.py, build_training_dataset.py, train_model.py
-│   └── local/                 # job_1000_morning_entry, job_1200_auction_check, job_1400_dam_refresh,
-│                              # job_dhan_token_refresh, job_live_mcx_feed, job_refresh_all_data, job_sync_inputs_gcs
+│   ├── training/              # download_training_data, build_training_dataset, train_monthly_model, build_oof_scatter, ...
+│   └── local/                 # job_1000_morning_entry (signal), job_autotrade, job_dhan_token_refresh, job_live_mcx_feed,
+│                              # job_refresh_all_data, job_explain_signal, job_log_live_pnl, job_sync_inputs_gcs, ...
 ├── quant/
 │   ├── predictors/            # Reusable architectures & transforms (base, xgb, mlp, ridge, cfm, transforms)
 │   ├── models/                # Composite models (delta_dam.py -> DeltaDAMModel, DeltaDAMConfig)
@@ -37,7 +37,7 @@ prod/
 │   ├── walkforward.py         # Calendar-aligned walk-forward (weekly / monthly / quarterly)
 │   ├── validation.py          # Proper scoring (CRPS, NLL, Brier, PIT KS, DM HAC) + Mon-Fri metrics
 │   ├── backtest.py            # Real L1 Bid/Ask MCX backtester, exact fees, daily-MTM, Expiry->DDR
-│   └── train_and_eval.py      # End-to-end walk-forward train, validate, backtest & save to prod_models/
+│   └── train_and_eval.py      # Walk-forward train, validate & backtest (--save-model also saves this month's model)
 └── tech/
     ├── config.py              # Paths (MODEL_ARTIFACT_DIR -> prod_models/), ELECDMBL specs, fees, limits
     ├── costs.py               # Exact statutory + brokerage fee calculator (single source of truth)
@@ -45,10 +45,11 @@ prod/
     ├── data_refresh.py        # Incremental & historical IEX + Open-Meteo refresh
     ├── dhan_token.py          # Rolling 24h DhanHQ access token renewal
     ├── excom.py               # Fail-closed DhanHQ order/quote wrapper + audit log
-    ├── execution.py           # OrderIntent, Fill, PositionLedger, RiskGuard, Paper & Broker adapters
+    ├── autotrade/             # Live auto-trader: rules.py, state.py, orders.py, daily.py
     ├── gcs_sync.py            # Raw model inputs & orders -> GCS archive
     ├── live_feed.py           # Real-time DhanHQ MarketFeed -> NDJSONL -> Parquet + GCS
-    ├── runner.py              # Daily 10:00/12:00/14:00 orchestration
+    ├── notify.py              # Telegram alerts (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID in .env)
+    ├── runner.py              # MorningPulse signal -> data/prod_runs/signal_<date>.json
     └── scrapers/              # fetch_iex_dam.py, fetch_iex_segments.py, fetch_openmeteo_prevruns.py
 ```
 
@@ -62,21 +63,18 @@ uv run python -m prod.jobs.training.download_training_data --only all
 # Step 2: Build & validate cached 55-feature training parquet (+ MCX Rank 1 panel)
 uv run python -m prod.jobs.training.build_training_dataset --with-mcx
 
-# Step 3: Walk-forward train, validate, backtest & save prod_models/latest.pkl
-uv run python -m prod.jobs.training.train_model --freq monthly --save-model
+# Step 3: Walk-forward validate & backtest, then save this month's model (latest.pkl -> it) and ship it
+uv run python -m prod.quant.train_and_eval --freq monthly
+uv run python -m prod.jobs.training.train_monthly_model --use-cached-s1
+bash prod/deploy/push_model.sh
 ```
 
-### 2. Daily Local Jobs (Mon–Fri, IST — see `prod/jobs/crontab.example`)
-```bash
-# 10:00 IST — MorningPulse entry signal (pass live Rank 1 ticker; auto-checks delivery month & open position)
-uv run python -m prod.jobs.local.job_1000_morning_entry --ticker ELECDMBL-30Dec2026-FUT --dry-run
-
-# 12:00 IST — Optional auction-close adverse-flow check (> ₹10/MWh against position)
-uv run python -m prod.jobs.local.job_1200_auction_check
-
-# 14:00 / 15:10 IST — Refresh printed DAM/RTM/GDAM, score yesterday's blind forecast, log info S1 drift
-uv run python -m prod.jobs.local.job_1400_dam_refresh --fetch
-```
+### 2. Daily on Hetzner (systemd timers, Mon–Fri IST — all automatic)
+- 07:50 / 14:05 / 15:10 / 23:45 — data refresh (IEX DAM/RTM/GDAM + Open-Meteo).
+- 09:10 (+retries to 09:40) — MorningPulse signal, `data/prod_runs/signal_<date>.json`.
+- 09:28 and 23:00 — auto-trader (`prod/tech/autotrade/`): real 1-lot orders. Stop: `touch data/prod_runs/KILL_SWITCH`.
+- Check it: `uv run python -m prod.jobs.local.job_autotrade status`; log in `data/prod_runs/autotrade_log.jsonl`.
+- A model from an earlier month is still used (with a reminder); push a new one each month.
 
 ### Live PnL log (dashboard "Cumulative PnL")
 - Every ELECDMBL fill (Dhan trade history + today's trade book, with itemised charges) is kept in
@@ -87,14 +85,14 @@ uv run python -m prod.jobs.local.job_1400_dam_refresh --fetch
 ### Month-aligned production model
 - The model used in month M is fitted only on days before the 1st of M (same window as the monthly walk-forward fold for M):
   `uv run python -m prod.jobs.training.train_monthly_model` -> `prod_models/morning_pulse_monthly_<YYYY-MM>.pkl`, `latest.pkl` -> it.
-- Run on the 1st of each month (see `jobs/crontab.example`), then `bash prod/deploy/push_model.sh` to ship it to Hetzner.
+- Run on the 1st of each month, then `bash prod/deploy/push_model.sh` to ship it to Hetzner.
 
 ### Dashboard "Predicted vs Actual ΔDAM" history
 - **Past days:** `prod/dashboard/oof_scatter.json` (committed) = walk-forward OOF μ vs ΔDAM(d)=MCP(d+1)−MCP(d).
-  Rebuilt by every `train_model` run, or alone with `uv run python -m prod.jobs.training.build_oof_scatter --use-cached-s1` (~30s).
+  Rebuilt by every `train_and_eval` run, or alone with `uv run python -m prod.jobs.training.build_oof_scatter --use-cached-s1` (~30s).
   Commit + push the refreshed JSON so Hetzner picks it up.
 - **New days:** the dashboard appends each `data/prod_runs/signal_<date>.json` once the next day's DAM is published.
-  On Hetzner these come from `mcx-morning-signal.timer` (dry-run only, never orders), which needs `prod/deploy/push_model.sh` run once per retrain.
+  On Hetzner these come from `mcx-morning-signal.timer` (the signal only), which needs `prod/deploy/push_model.sh` run once per retrain.
 
 ## Reusing Individual Predictors in Another Strategy
 ```python

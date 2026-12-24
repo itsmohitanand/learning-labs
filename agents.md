@@ -13,9 +13,9 @@ Explore profitable trading strategies for MCX Electricity Futures (`ELECDMBL`, B
   - **`prod/`** — Clean, modular production codebase for winning strategy **`MorningPulse`** (`ELECDMBL_MorningPulse_v1`) powered by **`DeltaDAMModel`** (50/50 Raw + Rank-Gauss PIT-CFM mixture):
     - `prod/quant/models/` — Reusable ML blocks (`RegularizedXGBModel`, `JaxMLPRegressor`, `JaxEWRidgeModel`, `JaxResidualCFM`, `RankGaussTransform`, `WinsorizeTransform`, `IdentityTransform`).
     - `prod/quant/` — `features.py` (53f), `composite.py` (`DeltaDAMModel`), `validation.py` (CRPS/NLL/Brier/PIT/DM HAC), `strategy.py` (`MorningPulse`), `backtest.py`, `train_and_eval.py`.
-    - `prod/tech/` — `config.py`, `costs.py`, `data_feeds.py`, `execution.py` (`RiskGuard`, `PaperExecutionEngine`), `excom.py` (`DhanExCom`), `runner.py`.
+    - `prod/tech/` — `config.py`, `costs.py`, `data_feeds.py`, `excom.py` (`DhanExCom`), `runner.py` (signal), `autotrade/` (live auto-trader), `notify.py`.
     - `prod/datasets/` — `builder.py` (atomic cached parquet datasets + manifest audit).
-    - `prod/jobs/training/` (`download_training_data.py`, `build_training_dataset.py`, `train_model.py`) & `prod/jobs/local/` (`job_1000_morning_entry.py`, `job_1200_auction_check.py`, `job_1400_dam_refresh.py`) + `crontab.example`.
+    - `prod/jobs/training/` (`download_training_data.py`, `build_training_dataset.py`, `train_monthly_model.py`) & `prod/jobs/local/` (`job_1000_morning_entry.py` signal, `job_autotrade.py`); schedules are systemd timers in `prod/deploy/`.
   - **`analysis/`** — Archived exploratory research (`analysis/scripts/`, `analysis/reports/`, `analysis/strategies/`).
 
 ## Data Inventory

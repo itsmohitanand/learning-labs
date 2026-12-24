@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copy the local MorningPulse model (prod_models/latest.pkl, gitignored) to Hetzner.
-# Run after every retrain (`train_model --save-model`): the 10:00 IST dry-run signal timer needs it.
+# Run after every retrain (`train_monthly_model`): the 09:10 IST signal and the auto-trader use it.
 set -euo pipefail
 
 HOST="${HETZNER_HOST:-root@65.21.104.54}"

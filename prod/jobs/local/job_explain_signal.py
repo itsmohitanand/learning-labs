@@ -13,7 +13,6 @@ import argparse
 import datetime as dt
 import json
 
-import numpy as np
 import polars as pl
 
 from prod.quant.explain import explain_forecast_seeds
