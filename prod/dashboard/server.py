@@ -212,6 +212,16 @@ class StateProvider:
             return {**base, **json.loads(sig_path.read_text(encoding="utf-8"))}
         return {**base, "trade_date": today_str, "status": "PENDING", "mu_rs_mwh": None}
 
+    def _shap_info(self) -> dict | None:
+        """Today's feature attributions (written ~1-2 min after the 10:00 signal), else None."""
+        p = PROD_REPORTS_DIR / f"shap_{dt.date.today().isoformat()}.json"
+        if not p.exists():
+            return None
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+
     def get_state(self) -> dict:
         dhan = self._dhan_snapshot()
         q = dhan.get("quote") or {}
@@ -266,6 +276,7 @@ class StateProvider:
             "orders": orders,
             "ddr": {**ddr, "implied_rem_dam": implied_rem},
             "signal": sig,
+            "shap": self._shap_info(),
             "overnight_jump": self._overnight_jump_state(q),
             "week_gap": self._week_gap_state(q),
             "dhan_token": self._dhan_token_state(),

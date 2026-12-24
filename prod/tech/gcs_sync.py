@@ -81,6 +81,7 @@ PROD_RUN_GLOBS = [
     "live_trades.parquet",
     "live_pnl_snapshots.jsonl",
     "signal_*.json",
+    "shap_*.json",
     "open_position.json",
     "wg_state.json",
     "wg_signal_*.json",
