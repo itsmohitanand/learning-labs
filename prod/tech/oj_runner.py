@@ -60,7 +60,8 @@ def run_oj_signal(today: dt.date | None = None) -> dict:
         row = add_market_features(ev.with_columns(
             pl.lit(mid).alias("p_close"), pl.lit(mid_at_0930(c["trading_symbol"], today, mid)).alias("p_mid930"),
             pl.lit(c["expiry_date"]).alias("expiry"),
-            pl.lit((today.year, today.month) == (c["expiry_date"].year, c["expiry_date"].month)).alias("p_in_deliv")))
+            pl.lit((today.year, today.month) == (c["expiry_date"].year, c["expiry_date"].month)).alias("p_in_deliv"),
+            pl.lit(today + dt.timedelta(days=3 if today.weekday() == 4 else 1)).alias("exit_day")))  # holidays not known
         pred = float(model.predict(row.select(model.feature_cols_).to_numpy().astype(np.float64))[0])
         thr = model.config.threshold_rs_mwh
         sig.update(status="OK", pred_rs_mwh=round(pred, 1), threshold_rs_mwh=thr,

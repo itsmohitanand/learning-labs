@@ -4,7 +4,8 @@ Features are only what is known at 23:20 on p (the same function builds them for
   * MorningPulse's morning features of p (all <= 10:00 of p),
   * DAM(p+1), published ~13:00 on p, its change vs DAM(p), and the month-to-date DDR up to p,
   * RTM-DAM spreads cleared up to 22:45 of p,
-  * market: tonight's mid vs DAM(p+1) and vs MTD DDR, p's 09:30 -> 23:20 change, days to expiry from p, delivery month.
+  * market: tonight's mid vs DAM(p+1) and vs MTD DDR, p's 09:30 -> 23:20 change, days to expiry from p, delivery month,
+  * nights until the exit day (1 on weeknights, 3 Fri->Mon, more over holidays; live uses the next weekday).
 Earlier versions used DAM(d) of the exit day (on a Monday that is Sunday's print: lookahead) and a hardcoded expiry.
 
 Production models are month-aligned like MorningPulse: the model for month M is trained on nights whose exit day is
@@ -29,7 +30,7 @@ from prod.tech.data_feeds import load_iex_bundle, load_mcx_rank1_panel, load_psp
 
 ENTRY_WINDOW = (23 * 60 + 10, 23 * 60 + 20)  # entry quote, IST minutes
 EXIT_WINDOW = (9 * 60, 9 * 60 + 30)          # exit quote next trading day
-MARKET_COLS = ["oj_ddam", "oj_dam_basis", "oj_mtd_basis", "oj_intraday", "oj_dte", "oj_in_deliv"]
+MARKET_COLS = ["oj_ddam", "oj_dam_basis", "oj_mtd_basis", "oj_intraday", "oj_dte", "oj_in_deliv", "oj_nights"]
 RTM_COLS = ["rtm_day_spd_live", "rtm_eve_spd_live", "rtm_late_spd_live", "rtm_eve_cap_live"]
 
 
@@ -80,7 +81,7 @@ def evening_features(iex: dict[str, pl.DataFrame], wx: pl.DataFrame) -> tuple[pl
 
 
 def add_market_features(ev: pl.DataFrame) -> pl.DataFrame:
-    """Needs columns p_close (mid at 23:20 on p), p_mid930 (mid at 09:30 on p), expiry, p_in_deliv."""
+    """Needs columns p_close (mid at 23:20 on p), p_mid930 (mid at 09:30 on p), expiry, p_in_deliv, exit_day."""
     return ev.with_columns(
         (pl.col("dam_p1") - pl.col("dam_p")).alias("oj_ddam"),
         (pl.col("dam_p1") - pl.col("p_close")).alias("oj_dam_basis"),
@@ -88,6 +89,7 @@ def add_market_features(ev: pl.DataFrame) -> pl.DataFrame:
         (pl.col("p_close") - pl.col("p_mid930")).alias("oj_intraday"),
         (pl.col("expiry") - pl.col("p")).dt.total_days().cast(pl.Float64).alias("oj_dte"),
         pl.col("p_in_deliv").cast(pl.Float64).alias("oj_in_deliv"),
+        (pl.col("exit_day") - pl.col("p")).dt.total_days().cast(pl.Float64).alias("oj_nights"),
     )
 
 
@@ -104,7 +106,7 @@ def build_oj_training_panel() -> tuple[pl.DataFrame, list[str]]:
               .filter(pl.col("p").is_not_null() & pl.col("p_cb").is_finite() & pl.col("b10").is_finite())
               .with_columns(((pl.col("p_cb") + pl.col("p_ca")) / 2).alias("p_close"),
                             ((pl.col("b10") + pl.col("a10")) / 2 - (pl.col("p_cb") + pl.col("p_ca")) / 2).alias("y")))
-    panel = add_market_features(nights.join(ev, on="p", how="inner")).sort("date")
+    panel = add_market_features(nights.join(ev, on="p", how="inner").with_columns(pl.col("date").alias("exit_day"))).sort("date")
     return panel, cols + MARKET_COLS
 
 
