@@ -39,12 +39,13 @@ def compact_and_upload(jsonl_path: Path, out_dir: Path, bucket: str, gcs_prefix:
 
 STALL_SEC = 120.0          # no packet for this long during market hours -> force reconnect
 CLOSE_TIMEOUT_SEC = 3.0    # never block on a dead socket's close handshake
-DAY_END = dt.time(23, 55)
+DAY_END = dt.time(23, 59, 30)  # after the latest close (23:55 IST in US-DST months, else 23:30); never past midnight: files are per date
 
 
 def market_open(now: dt.datetime) -> bool:
-    """MCX ELECDMBL session: Mon-Fri 09:00-23:30 IST (process runs with TZ=Asia/Kolkata)."""
-    return now.weekday() < 5 and dt.time(9, 0) <= now.time() < dt.time(23, 30)
+    """MCX ELECDMBL session: Mon-Fri 09:00 IST to 23:30 IST (23:55 in US-DST months; the later close is used so the
+    stall check also covers those months). The process runs with TZ=Asia/Kolkata."""
+    return now.weekday() < 5 and dt.time(9, 0) <= now.time() < dt.time(23, 55)
 
 
 def close_quietly(feed: MarketFeed) -> None:
@@ -75,7 +76,7 @@ def run_live_feed(
     sync_interval_sec: float = 60.0,
     max_seconds: float = 0.0,
 ) -> int:
-    """Subscribe to all active ELECDMBL-*-FUT contracts and record ticks until 23:55 IST (then roll to the next day)."""
+    """Subscribe to all active ELECDMBL-*-FUT contracts and record ticks until 23:59:30 IST (then roll to the next day)."""
     _load_dotenv()
     scrips = load_elecdmbl_scrips(refresh=True)
     instruments = [(MarketFeed.MCX, sid, MarketFeed.Full) for sid in scrips]
@@ -167,7 +168,7 @@ def run_live_feed(
 
     flush(force=True)
     # Day rollover: wait for midnight, then exit once so systemd starts a fresh process for the new day's files
-    # (exiting at 23:55 made Restart=always respawn it every 10 s until 00:00).
+    # (exiting at DAY_END made Restart=always respawn it every 10 s until 00:00).
     if not stop_requested and max_seconds <= 0:
         resume = dt.datetime.combine(dt.date.today() + dt.timedelta(days=1), dt.time(0, 0, 30))
         while not stop_requested and dt.datetime.now() < resume:
