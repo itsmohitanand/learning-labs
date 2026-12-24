@@ -69,6 +69,16 @@ def run_daily_cycle(
             "reason": f"Missing model artifact {model_path}. Run: uv run python -m prod.quant.train_and_eval --save-model",
         }
 
+    if ticker is None:
+        # Scheduled runs pass no --ticker: use the delivery-month contract, else every day reads
+        # "outside delivery month" and the signal never fires.
+        try:
+            from prod.tech.excom import delivery_month_contract
+
+            contract = delivery_month_contract(trade_date)
+            ticker = contract["trading_symbol"] if contract else None
+        except Exception as exc:
+            print(f"[runner] delivery-month contract lookup failed: {exc}", flush=True)
     if in_delivery_month is None:
         in_deliv = is_contract_in_delivery_month(ticker, trade_date) if ticker else False
     else:

@@ -25,7 +25,7 @@ from pathlib import Path
 
 import polars as pl
 
-from prod.tech.config import DATA_DIR, IEX_DIR, PROD_REPORTS_DIR
+from prod.tech.config import DATA_DIR, IEX_DIR, PROD_REPORTS_DIR, REPO_ROOT
 from prod.tech.costs import CONTRACT, exact_leg_fees_rs
 from prod.tech.excom import DhanExCom, _load_dotenv
 from prod.tech.pnl_log import TRADES_PATH, candle_closes, feed_mids, fill_mark_gaps, month_pnl_curve, refresh_trade_log
@@ -267,6 +267,8 @@ class StateProvider:
             "ddr": {**ddr, "implied_rem_dam": implied_rem},
             "signal": sig,
             "overnight_jump": self._overnight_jump_state(q),
+            "week_gap": self._week_gap_state(q),
+            "dhan_token": self._dhan_token_state(),
             "oof_scatter": self._oof_scatter(),
             "pnl": self._pnl_state(dhan, q),
             "series": series,
@@ -320,7 +322,7 @@ class StateProvider:
         self._oof_cache = (key, pts)
         return pts
 
-    PNL_REFRESH_SEC = 300.0
+    PNL_REFRESH_SEC = 60.0
 
     def _refresh_pnl(self) -> None:
         try:
@@ -406,6 +408,41 @@ class StateProvider:
             ep = float(pos["entry_px"])
             lots = int(pos.get("lots", 1))
             mark = float(quote.get("bid") if side > 0 else quote.get("ask") or quote.get("ltp") or ep)
+            fee = exact_leg_fees_rs(ep, mark, side, lots=lots)[0] * 2.0
+            live_net = round(side * (mark - ep) * CONTRACT.lot_mwh * lots - fee, 1)
+        st["live_net_rs"] = live_net
+        return st
+
+    def _dhan_token_state(self) -> dict:
+        """Token health from .env (expiry claim only) plus the renewal daemon's last status."""
+        from prod.tech.dhan_token import STATUS_PATH, hours_until_expiry
+
+        tok = ""
+        env_path = REPO_ROOT / ".env"
+        if env_path.exists():
+            for line in env_path.read_text(encoding="utf-8").splitlines():
+                if line.strip().startswith("DHAN_ACCESS_TOKEN="):
+                    tok = line.split("=", 1)[1].strip()
+        h = hours_until_expiry(tok) if tok else None
+        try:
+            st = json.loads(STATUS_PATH.read_text()) if STATUS_PATH.exists() else {}
+        except Exception:
+            st = {}
+        return {"hours_left": None if h is None else round(h, 1), "error": st.get("error"),
+                "last_renewed": st.get("last_renewed"), "checked_at": st.get("checked_at")}
+
+    def _week_gap_state(self, quote: dict) -> dict:
+        wg_path = PROD_REPORTS_DIR / "wg_state.json"
+        if not wg_path.exists():
+            return {"open_position": None, "last_signal": None, "closed_trades": [], "realized_net_rs": 0.0, "live_net_rs": 0.0}
+        st = json.loads(wg_path.read_text(encoding="utf-8"))
+        pos = st.get("open_position")
+        live_net = 0.0
+        if pos and pos.get("ticker") == quote.get("trading_symbol", pos.get("ticker")):
+            side = int(pos["side"])
+            ep = float(pos["entry_px"])
+            lots = int(pos.get("lots", 1))
+            mark = float((quote.get("bid") if side > 0 else quote.get("ask")) or quote.get("ltp") or ep)
             fee = exact_leg_fees_rs(ep, mark, side, lots=lots)[0] * 2.0
             live_net = round(side * (mark - ep) * CONTRACT.lot_mwh * lots - fee, 1)
         st["live_net_rs"] = live_net

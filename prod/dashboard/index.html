@@ -47,6 +47,10 @@
       <button :class="{ active: tab === 'data' }" @click="tab = 'data'">Data</button>
       <button @click="toggleTheme">{{ theme === 'dark' ? '☀ Light' : '🌙 Dark' }}</button>
       <span class="pill" :class="state.dhan_ok ? 'pos' : 'neg'">{{ state.dhan_ok ? 'DhanHQ LIVE' : 'DhanHQ ERR' }}</span>
+      <span v-if="state.dhan_token" class="pill" :title="state.dhan_token.error || ('last renewed ' + (state.dhan_token.last_renewed || '?'))"
+            :class="state.dhan_token.hours_left == null || state.dhan_token.hours_left <= 0 ? 'neg' : (state.dhan_token.hours_left < 6 ? 'warn' : 'muted')">
+        Token {{ state.dhan_token.hours_left == null ? '?' : (state.dhan_token.hours_left <= 0 ? 'EXPIRED' : state.dhan_token.hours_left + 'h') }}
+      </span>
     </div>
   </header>
 
@@ -335,6 +339,54 @@
                 <strong>{{ sign(state.overnight_jump?.realized_net_rs || 0) }}₹{{ fmt(Math.abs(state.overnight_jump?.realized_net_rs || 0)) }}</strong>
               </span>
               <span class="muted"> ({{ (state.overnight_jump?.closed_trades || []).length }} closed paper trades)</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="label">WeekGap (Paper Trading · WeekPulse 7-day DAM vs futures-implied rest of month · 10:05 entry → close of 2nd trading day)</div>
+      <table>
+        <tbody>
+          <tr>
+            <th>Paper Position</th>
+            <td>
+              <template v-if="state.week_gap?.open_position">
+                <span :class="state.week_gap.open_position.side > 0 ? 'pos' : 'neg'">
+                  <strong>{{ state.week_gap.open_position.side > 0 ? 'LONG' : 'SHORT' }} {{ state.week_gap.open_position.lots }} Lot</strong>
+                </span>
+                @ ₹{{ fmt(state.week_gap.open_position.entry_px) }}
+                · Live Paper PnL:
+                <strong :class="state.week_gap.live_net_rs >= 0 ? 'pos' : 'neg'">
+                  {{ sign(state.week_gap.live_net_rs) }}₹{{ fmt(Math.abs(state.week_gap.live_net_rs)) }}
+                </strong>
+                <span class="muted"> (entered {{ state.week_gap.open_position.entry_date }} · held {{ state.week_gap.open_position.days_held }}/{{ state.week_gap.open_position.hold_trading_days }} trading days)</span>
+              </template>
+              <span v-else class="muted">FLAT (0 paper lots)</span>
+            </td>
+          </tr>
+          <tr>
+            <th>Latest WeekGap Signal</th>
+            <td>
+              <template v-if="state.week_gap?.last_signal?.gap_S !== undefined">
+                <span :class="state.week_gap.last_signal.gap_S >= 0 ? 'pos' : 'neg'">
+                  <strong>S = {{ sign(state.week_gap.last_signal.gap_S) }}₹{{ fmt(Math.abs(state.week_gap.last_signal.gap_S)) }}/MWh</strong>
+                </span>
+                · {{ state.week_gap.last_signal.signal_reason }}
+                <span class="muted"> (7-day avg fcst ₹{{ fmt(state.week_gap.last_signal.week_avg_forecast) }} vs implied ₹{{ fmt(state.week_gap.last_signal.implied_rest_of_month) }} · {{ state.week_gap.last_signal.scored_at }})</span>
+              </template>
+              <span v-else-if="state.week_gap?.last_signal" class="muted">{{ state.week_gap.last_signal.status }} — {{ state.week_gap.last_signal.signal_reason || state.week_gap.last_signal.reason }}</span>
+              <span v-else class="muted">Pending (scores at 10:05 IST)</span>
+            </td>
+          </tr>
+          <tr>
+            <th>Realized Paper PnL</th>
+            <td>
+              <span :class="(state.week_gap?.realized_net_rs || 0) >= 0 ? 'pos' : 'neg'">
+                <strong>{{ sign(state.week_gap?.realized_net_rs || 0) }}₹{{ fmt(Math.abs(state.week_gap?.realized_net_rs || 0)) }}</strong>
+              </span>
+              <span class="muted"> ({{ (state.week_gap?.closed_trades || []).length }} closed paper trades)</span>
             </td>
           </tr>
         </tbody>

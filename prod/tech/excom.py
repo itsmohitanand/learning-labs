@@ -120,6 +120,15 @@ def load_elecdmbl_scrips(refresh: bool = False) -> dict[str, dict]:
     return scrips
 
 
+def delivery_month_contract(trade_date: dt.date) -> dict | None:
+    """Scrip of the ELECDMBL contract delivering in `trade_date`'s month and not yet expired, else None."""
+    for scrip in load_elecdmbl_scrips().values():
+        exp = dt.date.fromisoformat(str(scrip["expiry"])[:10])
+        if (exp.year, exp.month) == (trade_date.year, trade_date.month) and exp > trade_date:
+            return {**scrip, "expiry_date": exp}
+    return None
+
+
 class DhanExCom:
     """Fail-closed Exchange Communication wrapper for DhanHQ MCX ELECDMBL."""
 

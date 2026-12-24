@@ -72,7 +72,7 @@ def close_quietly(feed: MarketFeed) -> None:
 def run_live_feed(
     bucket: str = "learning-labs-mcx-feed",
     gcs_prefix: str = "mcx/live_feed",
-    sync_interval_sec: float = 300.0,
+    sync_interval_sec: float = 60.0,
     max_seconds: float = 0.0,
 ) -> int:
     """Subscribe to all active ELECDMBL-*-FUT contracts and record ticks until 23:55 IST (then roll to the next day)."""

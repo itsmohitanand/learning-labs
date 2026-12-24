@@ -11,7 +11,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Live MCX ELECDMBL Full-depth recorder -> Parquet + GCS")
     ap.add_argument("--bucket", default="learning-labs-mcx-feed", help="GCS bucket name")
     ap.add_argument("--gcs-prefix", default="mcx/live_feed", help="GCS key prefix")
-    ap.add_argument("--sync-interval-sec", type=float, default=300.0, help="Parquet compact + GCS upload interval")
+    ap.add_argument("--sync-interval-sec", type=float, default=60.0, help="Parquet compact + GCS upload interval")
     ap.add_argument("--max-seconds", type=float, default=0.0, help="Optional test stop after N seconds (0 = until 23:55 IST)")
     args = ap.parse_args()
     return run_live_feed(

@@ -22,8 +22,11 @@ from prod.tech.excom import DhanExCom
 TRADES_PATH = PROD_REPORTS_DIR / "live_trades.parquet"
 CONTRACT_LAUNCH = dt.date(2025, 7, 10)  # ELECDMBL launch: earliest possible fill
 SNAPSHOTS_PATH = PROD_REPORTS_DIR / "live_pnl_snapshots.jsonl"
+LOT_MWH = 50.0
 FEE_COLS = ["brokerageCharges", "exchangeTransactionCharges", "sebiTax", "stt", "stampDuty", "serviceTax"]
-TRADE_KEY = ["orderId", "transactionType", "tradedPrice", "tradedQuantity"]  # stable across trade book & trade history
+# Stable across trade book & trade history. Quantity is compared in MWh: history reports 50 per lot, the trade
+# book can report 1 per lot, and keying on the raw number kept the same fill twice.
+TRADE_KEY = ["orderId", "transactionType", "tradedPrice", "_qty_mwh"]
 
 
 def fetch_trades(ex: DhanExCom, from_date: dt.date, to_date: dt.date) -> pl.DataFrame:
@@ -72,10 +75,17 @@ def update_trade_log(new: pl.DataFrame, path: Path = TRADES_PATH) -> pl.DataFram
         return allt
     # Prefer the trade-history row (has charges) over the same fill seen earlier in the trade book.
     allt = (
-        allt.with_columns(pl.col("orderId").cast(pl.String), (pl.col("source") == "history").alias("_hist"))
+        allt.with_columns(
+            pl.col("orderId").cast(pl.String),
+            (pl.col("source") == "history").alias("_hist"),
+            pl.when((pl.col("tradedQuantity") >= LOT_MWH) & (pl.col("tradedQuantity") % LOT_MWH == 0))
+            .then(pl.col("tradedQuantity").cast(pl.Float64))
+            .otherwise(pl.col("tradedQuantity").cast(pl.Float64) * LOT_MWH)
+            .alias("_qty_mwh"),
+        )
         .sort(["_hist", "exchangeTime"], descending=[True, False])
         .unique(subset=TRADE_KEY, keep="first")
-        .drop("_hist")
+        .drop("_hist", "_qty_mwh")
         .sort("exchangeTime")
     )
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -84,8 +94,6 @@ def update_trade_log(new: pl.DataFrame, path: Path = TRADES_PATH) -> pl.DataFram
     tmp.replace(path)
     return allt
 
-
-LOT_MWH = 50.0
 
 
 def _qty_mwh(q: float) -> float:
