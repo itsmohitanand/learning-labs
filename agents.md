@@ -86,6 +86,25 @@ Explore profitable trading strategies for MCX Electricity Futures (`ELECDMBL`, B
   - `60 min`: median **`₹20.0/MWh`** (mean `₹35.3`) — starting to clear friction cleanly.
   - `Daily H-L`: avg **`₹195–₹207/MWh`** (2026-H2) — **~20–30×** RT taker friction! Sweet spot is **multi-hour to multi-day / delivery-month convergence** (or passive market-making inside the spread).
 
+## Live System Status (24 Dec 2026) — Hetzner auto-trader, real orders, 1 lot
+- **Strategies on one lot, one position at a time** (`prod/tech/autotrade/`, rules in `rules.py`): **MorningPulse**
+  (09:30, |μ|·P≥190, exit next close; priority), **DAM15** (when flat at 16:00, |DAM(t+1)−DAM(t)|≥₹500, exit next trading
+  day 15:30), **OvernightJump** (when flat ~23:20, monthly 5-seed XGB, |forecast|≥₹15, exit 09:30). Handovers avoid
+  needless round trips (morning OJ/DAM15→MP, DAM15 same-side extend, evening MP→OJ).
+- **Operational backtest of exactly these rules** (`analysis/scripts/live_sim.py`, from 2025-11, after fees):
+  **₹4,84,256, max DD −₹25,279, 12/14 positive months, worst month −₹17,733** (MP ₹3.39L / DAM15 ₹1.12L / OJ ₹0.33L).
+  From 2025-07 (no OJ before Nov): ₹5,50,602.
+- **Plan:** run 1 lot for ~a month; review live fills vs mid in 2–3 weeks, then consider overlapping books
+  (upper bound flat 3 lots each ₹21.4L, DD −₹73.5k; only DAM15 earns more per lot on stronger signals —
+  `analysis/scripts/scaled_lots.py`). Window depth 33–113 lots per entry window, top of book ~2 lots.
+- **WeekGap** stays paper: on the shared lot it adds +₹38k but doubles DD (−₹55k) and crowds out DAM15/OJ
+  (`live_sim.py --wg`); candidate for a separate book.
+- **Fail-closed data:** OJ blocks on missing inputs (24 Dec: a live-feed gap gave a 0 for the 09:30 price → −₹4.1 instead
+  of −₹27; fixed). Dashboard has a red "Needs attention" strip, OJ/DAM15 card, OJ TreeSHAP, RAM/disk/load pill.
+- **Server:** 2 CPU, 3.7 GB RAM (no swap, ~2.2 GB free), disk 16% of 38 GB. Live feed ~0.55 GB, dashboard 0.5–1.1 GB.
+- **Monthly chores:** January MP + OJ models (`train_monthly_model`, `train_oj_monthly`, `push_model.sh`); the trader falls
+  back to December's with a reminder. Telegram alerts need TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID in the server `.env`.
+
 ## Verified Winning Strategies & 3-Month Walk-Forward Summary (`2025-Q3 → 2026-Q4`, Real Bid/Ask, 1 Lot = 50 MWh)
 Full interactive dashboard: [reports/master_research_dashboard.html](reports/master_research_dashboard.html).
 Full reports: [walkforward_3m_results.md](reports/walkforward_3m_results.md), [s2v2_stress_test.md](reports/s2v2_stress_test.md), [intraday_regime_findings.md](reports/intraday_regime_findings.md), [l1_execution_findings.md](reports/l1_execution_findings.md), [cfsv2_findings.md](reports/cfsv2_findings.md), [robustness_and_portfolio.md](reports/robustness_and_portfolio.md).
@@ -111,10 +130,12 @@ Full reports: [walkforward_3m_results.md](reports/walkforward_3m_results.md), [s
    - Daily-MTM `corr(S2v2, S3 D5) = −0.097`, `corr(S1-Penny, S3 D5) = −0.021`.
    - **`S2v2 (1) + S1-t+2 (1) + S3 D5 (1)`:** Comp16 **`+₹5,81,632` (D-Sh `+3.34`)** | All17 **`+₹5,55,712` (D-Sh `+3.08`, MaxDD `−₹52,644`, 6/6 pos Q, 15/15 = 100% pos roll 3m, worst 3m `+₹18,457`!)**.
    - **`S1-t+2 (1) + S3 D5 (1)` (2L):** All17 **`+₹4,68,144` (D-Sh `+2.86`, MaxDD `−₹58,566`, 15/15 = 100% pos roll 3m!)**.
-5. **Killed / Demoted Ideas:** Standalone L1 (`OFI/OBI/micro/STF`, `−₹5 to −₹7/MWh` taker), S4 MeanRev (`−₹130k, 0/6 Q, t=−2.91`), S4b Mom (`76%` from single `2026-Q4` quarter!), naive `1/rem_days` S2 sizing, DoW/overnight/expiry-week rules, CFSv2 binary `D5` gate.
+5. **Killed / Demoted Ideas (24 Dec additions):** tick 100-trade-second shock (follow −₹1.3L; fade +₹25k n.s.), tick XGB and JAX SSM (linear-scan, 10–360 min horizons, all lose; 11.5 min to train), slower intraday momentum / breakouts / OI-confirmed trends (all lose both halves), 11:40→11:50 move followed from 12:00 (−₹76k), DAM surprise vs MP μ (loses), OJ CFM stack / quantile models / predicted gap DAM (no gain over point XGB). Earlier: Standalone L1 (`OFI/OBI/micro/STF`, `−₹5 to −₹7/MWh` taker), S4 MeanRev (`−₹130k, 0/6 Q, t=−2.91`), S4b Mom (`76%` from single `2026-Q4` quarter!), naive `1/rem_days` S2 sizing, DoW/overnight/expiry-week rules, CFSv2 binary `D5` gate.
 
 ## Next Build Steps
-1. Finish & parse **NOAA CFSv2 true 24-hour mean** (`backfill_24h/` → `cfsv2_24h_rldc_monthly.parquet`) to test `DSWRF` + diurnal `T2m` vs `00Z`.
-2. Resume **Open-Meteo `previous-runs` `2025–2026`** hourly chunks gently after IP cooldown and plug into `S2v2` (`00–09/11 IST` + archived weather!).
-3. Parse **CWC Weekly Reservoir PDFs** (hydro buffer) & expand **Grid-India Daily PSP** backfill beyond `2026-10..12` (FY-aware `_fileDate`).
-4. Paper-trade / live-score `S2v2` + `S1 (Penny+1t)` + `S3 (SL ₹350)` starting Monday `2026-12-21` (blind DAM prediction: **S2v2 `+₹625 → ₹7,342/MWh`** vs Sun `₹6,718`).
+1. Watch the live 1-lot trader for a month; at 2–3 weeks compare live fills vs mid (`autotrade_log.jsonl`), then decide on
+   overlapping books (start: DAM15 at 2 lots on |ΔDAM|≥750).
+2. Move DAM15 entry earlier (towards when IEX publishes) using the logged `first_seen` times; needs a polling design.
+3. OJ with fresher weather (today's 00Z/06Z/12Z runs) — its 4 weather inputs are the morning's day-ahead run.
+4. Train and push January MP + OJ models; set up Telegram alerts; consider a 2 GB swap file on Hetzner.
+5. Older items: NOAA CFSv2 24h mean, Open-Meteo previous-runs hourly, CWC reservoirs, Grid-India PSP backfill.

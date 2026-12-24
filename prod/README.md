@@ -22,7 +22,7 @@ prod/
 ├── deploy/                    # Hetzner systemd units, Caddyfile & setup_hetzner.sh
 │   ├── mcx-data-refresh.timer # 07:50, 14:05, 15:10, 23:45 IST (02:20, 08:35, 09:40, 18:15 UTC)
 │   ├── mcx-morning-signal.timer # Mon-Fri 09:10 IST signal_<date>.json (+09:20/09:30/09:40 retries)
-│   ├── mcx-autotrade-*.timer  # Mon-Fri 09:28 (enter / extend / early exit) and 23:00 IST (exit) — LIVE orders
+│   ├── mcx-autotrade-*.timer  # Mon-Fri 09:28 (MorningPulse), 15:25 (DAM15), 23:00 IST (exit, then OJ) — LIVE orders
 │   ├── push_model.sh          # Copy gitignored prod_models/latest.pkl to Hetzner (run after each retrain)
 │   └── ...
 ├── jobs/                      # Thin CLI entrypoints only (all logic lives in modules)
@@ -72,9 +72,18 @@ bash prod/deploy/push_model.sh
 ### 2. Daily on Hetzner (systemd timers, Mon–Fri IST — all automatic)
 - 07:50 / 14:05 / 15:10 / 23:45 — data refresh (IEX DAM/RTM/GDAM + Open-Meteo).
 - 09:10 (+retries to 09:40) — MorningPulse signal, `data/prod_runs/signal_<date>.json`.
-- 23:05 — OvernightJump signal, `data/prod_runs/oj_signal_<date>.json` (refreshes IEX first).
-- 09:28 and 23:00 — auto-trader (`prod/tech/autotrade/`): real 1-lot orders for MorningPulse and, when flat, OvernightJump
-  (enter ~23:20, exit 09:30). Stop: `touch data/prod_runs/KILL_SWITCH`.
+- 23:05 — OvernightJump signal, `data/prod_runs/oj_signal_<date>.json`. Fail-closed: refreshes IEX until 23:12, then
+  BLOCKED/ERROR (with reason, alert, dashboard) unless DAM today + tomorrow, 92 RTM blocks, a real 09:00-09:30 price
+  (live feed, else Dhan 1-min candles) and all 66 inputs are present. Stores inputs + exact TreeSHAP.
+- Auto-trader (`prod/tech/autotrade/`), real orders, ONE lot, one position at a time:
+  - 09:28 MorningPulse first (enter / extend / early exit). An OJ or DAM15 lot is kept as MP's trade if MP fires the same
+    side and contract, else exited by 09:40.
+  - 15:25 DAM15: only if flat (or holding its own lot): fetch tomorrow's IEX DAM; |DAM(t+1) - DAM(t)| >= ₹500 -> enter
+    that way at 16:00 (front contract), exit 15:30 next trading day (held another day if that day's signal agrees).
+    The DAM numbers are logged every day for the dashboard. Entry time: `D15_EARLIEST` in `daily.py`.
+  - 23:00 MorningPulse exit; if OJ fires the same side and contract the lot is handed to OJ (no orders). Flat -> OJ
+    enters ~23:20 if |forecast| >= ₹15, exits 09:30.
+  - Stop: `touch data/prod_runs/KILL_SWITCH`. Weekday holidays: signals still computed, no orders.
 - Check it: `uv run python -m prod.jobs.local.job_autotrade status`; log in `data/prod_runs/autotrade_log.jsonl`.
 - A model from an earlier month is still used (with a reminder); push new ones each month: `train_monthly_model`,
   `uv run python -m prod.jobs.training.train_oj_monthly`, then `bash prod/deploy/push_model.sh` (sends both).
