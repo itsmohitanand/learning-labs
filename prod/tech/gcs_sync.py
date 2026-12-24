@@ -76,6 +76,34 @@ def sync_orders_to_gcs(bucket: str = "learning-labs-mcx-feed", gcs_prefix: str =
     }
 
 
+# Live run outputs that exist only on the server: trades, PnL, signals, strategy state.
+PROD_RUN_GLOBS = [
+    "live_trades.parquet",
+    "live_pnl_snapshots.jsonl",
+    "signal_*.json",
+    "open_position.json",
+    "wg_state.json",
+    "wg_signal_*.json",
+    "wg_gap_history.parquet",
+    "oj_state.json",
+    "paper_fills.jsonl",
+    "excom_audit.jsonl",
+    "dhan_token_status.json",
+]
+
+
+def sync_prod_runs(bucket: str = "learning-labs-mcx-feed", gcs_prefix: str = "prod_runs") -> dict:
+    """Mirror data/prod_runs/ trade, PnL, signal and state files to gs://<bucket>/<gcs_prefix>/ (same names)."""
+    store = obstore.store.GCSStore(bucket)
+    uploaded: list[str] = []
+    for pattern in PROD_RUN_GLOBS:
+        for path in sorted(PROD_REPORTS_DIR.glob(pattern)):
+            obstore.put(store, f"{gcs_prefix.strip('/')}/{path.name}", path.read_bytes())
+            uploaded.append(path.name)
+    return {"gcs_prefix": f"gs://{bucket}/{gcs_prefix.strip('/')}/", "files": len(uploaded),
+            "synced_at_ist": dt.datetime.now().isoformat(timespec="seconds")}
+
+
 def sync_all_inputs(bucket: str = "learning-labs-mcx-feed", gcs_prefix: str = "raw_inputs") -> dict:
     """Upload all raw model inputs compressed (parquet zstd / .json.gz) to GCS."""
     store = obstore.store.GCSStore(bucket)
@@ -123,6 +151,10 @@ def sync_all_inputs(bucket: str = "learning-labs-mcx-feed", gcs_prefix: str = "r
         status["orders_gcs"] = sync_orders_to_gcs(bucket=bucket)
     except Exception as exc:
         status["orders_gcs"] = {"error": str(exc)}
+    try:
+        status["prod_runs_gcs"] = sync_prod_runs(bucket=bucket)
+    except Exception as exc:
+        status["prod_runs_gcs"] = {"error": str(exc)}
 
     status["running"] = False
     status["current"] = "Complete"

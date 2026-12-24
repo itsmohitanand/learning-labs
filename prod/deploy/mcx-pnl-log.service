@@ -1,0 +1,10 @@
+[Unit]
+Description=MCX live trade + PnL snapshot log, mirrored to GCS (gs://learning-labs-mcx-feed/prod_runs/)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/mcx-trader
+Environment=TZ=Asia/Kolkata
+ExecStart=/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_log_live_pnl --gcs --bucket learning-labs-mcx-feed
+TimeoutStartSec=300

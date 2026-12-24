@@ -1,0 +1,9 @@
+[Unit]
+Description=MCX trade + PnL log every 15 min, Mon-Fri 08:30-00:15 IST (03:00-18:45 UTC)
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 03..18:00/15:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target
