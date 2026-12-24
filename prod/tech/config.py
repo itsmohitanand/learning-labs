@@ -45,19 +45,5 @@ class FeeSchedule:
     stamp_buy_rate: float = 0.00002
 
 
-@dataclass(frozen=True)
-class ExecutionLimits:
-    """Pre-trade risk guardrails for live / paper execution."""
-
-    max_lots_per_trade: int = 1
-    max_open_lots: int = 1
-    max_spread_rs_mwh: float = 20.0
-    require_in_delivery_month: bool = True
-    morning_rtm_cutoff_block: int = 35  # 00:00-09:00 IST (clears ~07:45 IST)
-    entry_time_window_ist: tuple[str, str] = ("09:30", "10:15")
-    exit_time_window_ist: tuple[str, str] = ("21:00", "23:59")
-
-
 CONTRACT = ContractSpec()
 FEES = FeeSchedule()
-LIMITS = ExecutionLimits()

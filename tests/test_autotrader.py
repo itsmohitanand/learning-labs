@@ -1,0 +1,112 @@
+"""Auto-trader rules and order loop, with a fake broker (never touches Dhan).
+
+  uv run python -m tests.test_autotrader
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from types import SimpleNamespace
+
+from prod.tech.autotrade import orders
+from prod.tech.autotrade import rules as at
+
+D = dt.date(2026, 12, 21)  # a Monday
+SHORT_SIG = {"status": "OK", "mu_rs_mwh": -748.0, "sd_rs_mwh": 300.0, "p_win": 0.988, "in_delivery_month": True,
+             "model_month": "2026-12", "signal_reason": "ENTRY SHORT"}
+LONG_SIG = {**SHORT_SIG, "mu_rs_mwh": 748.0, "signal_reason": "ENTRY LONG"}
+WEAK_SIG = {**SHORT_SIG, "mu_rs_mwh": -100.0, "signal_reason": "NO TRADE"}
+CONTRACT = {"security_id": "584325", "trading_symbol": "ELECDMBL-30Dec2026-FUT", "expiry_date": dt.date(2026, 12, 30)}
+
+
+def pos(hold_through=D, side=-1, overdue=False):
+    return at.Position(side=side, lots=1, security_id="584325", symbol="X", expiry="2026-12-30",
+                       entry_date=str(hold_through), entry_px=6000.0, hold_through=str(hold_through), exit_overdue=overdue)
+
+
+def test_rules() -> None:
+    nxt = D + dt.timedelta(days=1)
+    assert at.morning_action(None, D, SHORT_SIG, CONTRACT)[0] == "ENTER_SELL"
+    assert at.morning_action(None, D, LONG_SIG, CONTRACT)[0] == "ENTER_BUY"
+    assert at.morning_action(None, D, WEAK_SIG, CONTRACT)[0] == "NONE"
+    assert at.morning_action(None, D, None, CONTRACT)[0] == "NONE"
+    assert at.morning_action(None, D, {**SHORT_SIG, "in_delivery_month": False}, CONTRACT)[0] == "NONE"
+    assert at.morning_action(None, D, {**SHORT_SIG, "model_month": "2026-11"}, CONTRACT)[0] == "NONE"
+    assert at.morning_action(None, D, SHORT_SIG, None)[0] == "NONE"                      # expiry day: no contract
+    assert at.morning_action(pos(), D, SHORT_SIG, CONTRACT)[0] == "HOLD"                  # entry day rerun
+    assert at.morning_action(pos(), nxt, SHORT_SIG, CONTRACT)[0] == "EXTEND"              # same side again
+    assert at.morning_action(pos(), nxt, LONG_SIG, CONTRACT)[0] == "EXIT"                 # opposite side
+    assert at.morning_action(pos(), nxt, WEAK_SIG, CONTRACT)[0] == "HOLD"                 # exit at the close
+    assert at.morning_action(pos(), nxt, None, CONTRACT)[0] == "HOLD"                     # no signal: exit at close
+    assert at.morning_action(pos(overdue=True), nxt, SHORT_SIG, CONTRACT)[0] == "EXIT"    # missed exit
+    assert at.morning_action(pos(), dt.date(2026, 12, 30), LONG_SIG, CONTRACT)[0] == "SETTLE"
+    assert at.evening_action(pos(), D)[0] == "NONE"                                       # entry day
+    assert at.evening_action(pos(), nxt)[0] == "EXIT"
+    assert at.evening_action(pos(), D + dt.timedelta(days=4))[0] == "EXIT"                # after a long weekend
+    assert at.evening_action(pos(), dt.date(2026, 12, 30))[0] == "NONE"                   # expiry: settles
+    assert at.evening_action(None, nxt)[0] == "NONE"
+
+
+def test_prices() -> None:
+    assert at.limit_price("SELL", 5951, 5955, cross=False) == 5954
+    assert at.limit_price("BUY", 5951, 5955, cross=False) == 5952
+    assert at.limit_price("SELL", 5951, 5952, cross=False) == 5952   # one-tick spread: join the best
+    assert at.limit_price("SELL", 5951, 5955, cross=True) == 5951
+    assert at.limit_price("BUY", 5951, 5955, cross=True) == 5955
+
+
+class FakeBroker:
+    def __init__(self, quotes, fill_when=None, existing=None):
+        self.quotes, self.fill_when, self.orders, self.placed = list(quotes), fill_when, dict(existing or {}), 0
+
+    def quote(self, sid):
+        q = self.quotes.pop(0) if len(self.quotes) > 1 else self.quotes[0]
+        return SimpleNamespace(bid=q[0], ask=q[1], last_trade_time="")
+
+    def order(self, tag):
+        o = self.orders.get(tag)
+        if o and o["orderStatus"] == "PENDING" and self.fill_when and self.fill_when(o):
+            o.update(orderStatus="TRADED", averageTradedPrice=o["price"])
+        return o
+
+    def place(self, sid, side, lots, px, tag):
+        self.placed += 1
+        self.orders[tag] = {"orderId": tag, "transactionType": side, "price": px, "orderStatus": "PENDING"}
+
+    def modify(self, oid, lots, px):
+        self.orders[oid]["price"] = px
+
+    def cancel(self, oid):
+        self.orders[oid]["orderStatus"] = "CANCELLED"
+
+
+def test_order_loop() -> None:
+    orders.POLL_S, orders.CROSS_MIN = 0, 0
+    orders.log = lambda *a, **k: None
+    soon = dt.datetime.now() + dt.timedelta(seconds=2)
+    # passive sell rests at ask-1 = 5954, is re-priced to 5955 when the book moves up, then fills there
+    checks = []
+    b = FakeBroker([(5951, 5955), (5951, 5955), (5954, 5956)], fill_when=lambda o: checks.append(1) or len(checks) > 3)
+    assert orders.work_order(b, "1", "SELL", 1, "T1", soon) == 5955 and b.placed == 1
+    # inside the cross window it takes the bid straight away
+    orders.CROSS_MIN = 5
+    b = FakeBroker([(5951, 5955)], fill_when=lambda o: True)
+    assert orders.work_order(b, "1", "SELL", 1, "T5", soon) == 5951
+    orders.CROSS_MIN = 0
+    # an already-filled order is found by its tag: nothing is placed again
+    b = FakeBroker([(5951, 5955)], existing={"T2": {"orderId": "T2", "price": 5950, "orderStatus": "TRADED", "averageTradedPrice": 5950}})
+    assert orders.work_order(b, "1", "SELL", 1, "T2", soon) == 5950 and b.placed == 0
+    # never fills: cancelled at the deadline, placed only once
+    b = FakeBroker([(5951, 5955)])
+    assert orders.work_order(b, "1", "SELL", 1, "T3", dt.datetime.now() + dt.timedelta(milliseconds=50)) is None
+    assert b.placed == 1 and b.orders["T3"]["orderStatus"] == "CANCELLED"
+    # a cancelled order from an earlier run is not re-sent
+    b = FakeBroker([(5951, 5955)], existing={"T4": {"orderId": "T4", "price": 5954, "orderStatus": "CANCELLED"}})
+    assert orders.work_order(b, "1", "SELL", 1, "T4", soon) is None and b.placed == 0
+
+
+if __name__ == "__main__":
+    test_rules()
+    test_prices()
+    test_order_loop()
+    print("all auto-trader tests passed")

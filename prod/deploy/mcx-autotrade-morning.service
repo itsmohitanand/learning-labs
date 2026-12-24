@@ -1,0 +1,10 @@
+[Unit]
+Description=MorningPulse auto-trader, morning (enter / extend / early exit). LIVE orders; stop with data/prod_runs/KILL_SWITCH
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/mcx-trader
+Environment=TZ=Asia/Kolkata
+ExecStart=/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_autotrade morning
+TimeoutStartSec=30min

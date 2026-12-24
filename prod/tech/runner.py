@@ -1,12 +1,13 @@
 """Daily live/paper orchestration runner for MorningPulse (ELECDMBL).
 
+Writes data/prod_runs/signal_<date>.json; it never trades. Positions and orders belong to
+prod/tech/autotrade/ (the auto-trader), which reads this file.
+
 Fail-closed guards:
   - Refuses weekends (Sat/Sun — MCX closed).
-  - Refuses incomplete morning IEX RTM(t, 00:00-09:00 IST, 36/36 blocks).
+  - Refuses incomplete morning IEX RTM(t) (see validate_morning_readiness).
   - Refuses missing/null live weather features (no silent 0.0 fill!).
-  - Uses persistent PositionLedger (`data/prod_runs/open_position.json`) for `is_flat` & `open_lots`.
-  - Auto-derives `in_delivery_month` from contract expiry when `--ticker` is provided.
-  - Logs `v2` exit advisory when holding (`KEEP_TO_NEXT_CLOSE`, `EXIT_NOW_1000`, `EXIT_AT_SCHEDULED_CLOSE`).
+  - Records the model's month (`model_month`): the auto-trader only enters on this month's model.
 """
 
 from __future__ import annotations
@@ -30,16 +31,12 @@ from prod.tech.data_feeds import (
     validate_morning_readiness,
     validate_weather_readiness,
 )
-from prod.tech.execution import OpenPosition, OrderIntent, PaperExecutionEngine, PositionLedger, RiskGuard
 
 
 def run_daily_cycle(
     trade_date: dt.date | None = None,
     *,
-    dry_run: bool = True,
     artifact_dir: Path = MODEL_ARTIFACT_DIR,
-    bid_px: float | None = None,
-    ask_px: float | None = None,
     ticker: str | None = None,
     in_delivery_month: bool | None = None,
 ) -> dict:
@@ -84,11 +81,6 @@ def run_daily_cycle(
     else:
         in_deliv = bool(in_delivery_month)
 
-    ledger = PositionLedger(PROD_REPORTS_DIR / "open_position.json")
-    open_pos = ledger.load()
-    is_flat = open_pos is None
-    open_lots = open_pos.lots if open_pos is not None else 0
-
     bundle = DeltaDAMModel.load(model_path)
     df, feature_cols, _ = build_feature_table(iex, wx, require_target=False, live_date=trade_date)
     row_df = df.filter(df["date"] == trade_date)
@@ -109,19 +101,8 @@ def run_daily_cycle(
         sd=sd,
         p_win=p_win,
         in_delivery_month=in_deliv,
-        is_flat=is_flat,
+        is_flat=True,
     )
-
-    # Advisory for default hold/exit rule when holding an open position
-    hold_advisory = None
-    if open_pos is not None:
-        strong_dir = 1 if (joint_score >= strat.config.threshold and mu > 0) else (-1 if (joint_score >= strat.config.threshold and mu < 0) else 0)
-        if strong_dir == open_pos.side:
-            hold_advisory = "KEEP_TO_NEXT_CLOSE (strong agree)"
-        elif strong_dir == -open_pos.side:
-            hold_advisory = "EXIT_NOW_1000 (strong disagree, no flip)"
-        else:
-            hold_advisory = f"EXIT_AT_SCHEDULED_CLOSE ({open_pos.planned_exit_date})"
 
     samps = pred.samples[0]
     q_vals = np.percentile(samps, [5, 10, 25, 50, 75, 90, 95])
@@ -145,11 +126,10 @@ def run_daily_cycle(
         "status": "OK",
         "trade_date": trade_date.isoformat(),
         "model": bundle.name,
+        "model_month": (getattr(bundle, "meta", None) or {}).get("month"),
         "strategy": strat.config.strategy_id,
         "ticker": ticker,
         "in_delivery_month": in_deliv,
-        "is_flat": is_flat,
-        "open_lots": open_lots,
         "mu_rs_mwh": round(mu, 1),
         "sd_rs_mwh": round(sd, 1),
         "p_pos": round(float(pred.p_pos[0]), 4),
@@ -157,47 +137,9 @@ def run_daily_cycle(
         "joint_score": round(joint_score, 1),
         "signal_side": signal.side,
         "signal_reason": signal.reason,
-        "hold_advisory": hold_advisory,
         "quantiles": quantiles,
         "dist_hist": dist_hist,
-        "dry_run": dry_run,
     }
-
-    if signal.side != 0 and not dry_run and bid_px is not None and ask_px is not None and ticker:
-        intent = OrderIntent(
-            strategy_id=strat.config.strategy_id,
-            trade_date=trade_date,
-            ticker=ticker,
-            side="BUY" if signal.side > 0 else "SELL",
-            lots=strat.config.lots,
-            limit_px=ask_px if signal.side > 0 else bid_px,
-            expected_edge_rs_mwh=mu,
-            p_win=p_win,
-            reason=signal.reason,
-        )
-        guard_ok, guard_msg = RiskGuard().check(
-            intent,
-            in_delivery_month=in_deliv,
-            bid_px=bid_px,
-            ask_px=ask_px,
-            current_open_lots=open_lots,
-        )
-        if not guard_ok:
-            report["execution"] = f"REJECTED: {guard_msg}"
-        else:
-            engine = PaperExecutionEngine(PROD_REPORTS_DIR / "paper_fills.jsonl")
-            fill = engine.submit(intent, bid_px, ask_px)
-            ledger.save(OpenPosition(
-                strategy_id=strat.config.strategy_id,
-                ticker=ticker,
-                side=signal.side,
-                lots=intent.lots,
-                entry_date=trade_date,
-                planned_exit_date=None,
-                entry_px=fill.fill_px,
-                entry_fee_rs=fill.fee_rs,
-            ))
-            report["execution"] = f"PAPER_FILLED @ ₹{fill.fill_px:.1f} (fee ₹{fill.fee_rs:.2f})"
 
     PROD_REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     out = PROD_REPORTS_DIR / f"signal_{trade_date.isoformat()}.json"
@@ -297,10 +239,9 @@ def run_dam_refresh(fetch: bool = False) -> tuple[int, dict]:
 def main() -> int:
     ap = argparse.ArgumentParser(description="MorningPulse daily live/paper runner")
     ap.add_argument("--date", type=str, default=None, help="ISO date YYYY-MM-DD (default: today)")
-    ap.add_argument("--dry-run", action="store_true", help="Score only, do not submit orders")
     args = ap.parse_args()
     td = dt.date.fromisoformat(args.date) if args.date else None
-    rep = run_daily_cycle(td, dry_run=args.dry_run or True)
+    rep = run_daily_cycle(td)
     print(json.dumps(rep, indent=2))
     return 0
 

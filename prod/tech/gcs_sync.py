@@ -82,12 +82,11 @@ PROD_RUN_GLOBS = [
     "live_pnl_snapshots.jsonl",
     "signal_*.json",
     "shap_*.json",
-    "open_position.json",
+    "autotrade_*.json*",
     "wg_state.json",
     "wg_signal_*.json",
     "wg_gap_history.parquet",
     "oj_state.json",
-    "paper_fills.jsonl",
     "excom_audit.jsonl",
     "dhan_token_status.json",
 ]

@@ -13,6 +13,7 @@ import base64
 import datetime as dt
 import json
 import os
+import socket
 import time
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from dhanhq import DhanLogin
 
 from prod.tech.config import PROD_REPORTS_DIR, REPO_ROOT
 from prod.tech.excom import _load_dotenv
+from prod.tech.notify import notify
 
 
 def update_dotenv_token(env_path: Path, new_token: str) -> None:
@@ -86,6 +88,7 @@ def renew_once(dry_run: bool = False, min_remaining_hours: float = 6.0) -> bool:
                "web.dhan.co and put it in .env as DHAN_ACCESS_TOKEN; it is picked up on the next check.")
         print(f"[{dt.datetime.now().isoformat(timespec='seconds')}] {msg}", flush=True)
         write_status(ok=False, expires_at=expiry_iso(tok), hours_left=round(rem_h, 2), error=msg)
+        notify(f"Dhan token EXPIRED — auto-trading is stopped. {msg}")
         return False
     if rem_h is not None and rem_h > min_remaining_hours:
         write_status(ok=True, expires_at=expiry_iso(tok), hours_left=round(rem_h, 2), error=None)
@@ -118,6 +121,7 @@ def renew_once(dry_run: bool = False, min_remaining_hours: float = 6.0) -> bool:
           f"(expires {expiry_iso(str(new_tok))})", flush=True)
     write_status(ok=True, expires_at=expiry_iso(str(new_tok)), hours_left=hours_until_expiry(str(new_tok)),
                  last_renewed=dt.datetime.now().isoformat(timespec="seconds"), error=None)
+    notify(f"Dhan token renewed, valid until {expiry_iso(str(new_tok))}")
     return True
 
 
@@ -127,11 +131,14 @@ def run_daemon(dry_run: bool = False, check_minutes: float = 15.0, min_remaining
     The old version slept a fixed 22h after each check, so a restart late in a token's life (e.g. a deploy)
     pushed the next check past its expiry. Checking often makes restarts harmless and gives a failed
     renewal many retries (every check_minutes) before the token actually expires.
+    The socket timeout stops a hung Dhan connection (the library sets none) from freezing the loop.
     """
+    socket.setdefaulttimeout(60)
     while True:
         try:
             renew_once(dry_run=dry_run, min_remaining_hours=min_remaining_hours)
         except Exception as exc:
             print(f"[{dt.datetime.now().isoformat(timespec='seconds')}] Renewal error: {exc}", flush=True)
             write_status(ok=False, error=f"renewal failed: {exc}")
+            notify(f"Dhan token renewal FAILED (retrying every {check_minutes:.0f} min): {exc}")
         time.sleep(max(60.0, check_minutes * 60.0))

@@ -1,18 +1,18 @@
 [Unit]
-Description=MorningPulse 10:00 IST dry-run signal (writes data/prod_runs/signal_<date>.json; never places orders)
+Description=MorningPulse signal 09:10 IST (writes data/prod_runs/signal_<date>.json; the auto-trader reads it at 09:30)
 After=network-online.target
 
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/mcx-trader
 Environment=TZ=Asia/Kolkata
-# Retries (10:30, 11:00) only run if today's signal is not written yet (e.g. RTM 00-09 not cleared at 10:00).
+# Retries (09:20, 09:30, 09:40) only run if today's signal is not written yet (e.g. RTM up to 10:00 not cleared yet).
 ExecCondition=/bin/sh -c 'test ! -f /opt/mcx-trader/data/prod_runs/signal_$$(date +%%F).json'
 ExecCondition=/usr/bin/test -f /opt/mcx-trader/prod_models/latest.pkl
-# Fresh IEX first: the 07:50 refresh lacks RTM 09:00-10:00, which the model uses (failure is non-fatal; the
+# Fresh IEX first: the 07:50 refresh lacks RTM 09:00-10:00 (cleared ~1 h ahead), which the model uses (failure is non-fatal; the
 # readiness check then blocks the run and a retry slot tries again).
 ExecStartPre=-/opt/mcx-trader/.venv/bin/python -c "from prod.tech.data_refresh import refresh_iex; print(refresh_iex())"
-ExecStart=/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_1000_morning_entry --dry-run
+ExecStart=/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_1000_morning_entry
 # Feature attributions for the dashboard: 10 seeds x 8 pairs (~2.5 min on 2 cores; failure never affects the signal).
 ExecStartPost=-/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_explain_signal --seeds 10 --pairs 8
 TimeoutStartSec=20min

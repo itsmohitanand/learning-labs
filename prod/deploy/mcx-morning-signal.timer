@@ -1,10 +1,11 @@
 [Unit]
-Description=MorningPulse dry-run signal Mon-Fri 10:00 IST (+10:30, 11:00 retries) -> 04:30, 05:00, 05:30 UTC
+Description=MorningPulse signal Mon-Fri 09:10 IST (+09:20, 09:30, 09:40 retries) -> 03:40, 03:50, 04:00, 04:10 UTC
 
 [Timer]
-OnCalendar=Mon..Fri *-*-* 04:30:00
-OnCalendar=Mon..Fri *-*-* 05:00:00
-OnCalendar=Mon..Fri *-*-* 05:30:00
+OnCalendar=Mon..Fri *-*-* 03:40:00
+OnCalendar=Mon..Fri *-*-* 03:50:00
+OnCalendar=Mon..Fri *-*-* 04:00:00
+OnCalendar=Mon..Fri *-*-* 04:10:00
 Persistent=true
 
 [Install]

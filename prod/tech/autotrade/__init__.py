@@ -1,0 +1,20 @@
+"""MorningPulse auto-trader (package): turns the morning signal into Dhan orders. One lot, one position at a time.
+
+Rules (the same as prod/quant/backtest.py, which is what was validated):
+  * Flat + strong signal (|μ|·P >= 190) + delivery-month contract, not its expiry day  -> enter at 09:30.
+  * Exit at the close of the first trading day after entry. Weekends and holidays need no calendar: the
+    evening job only acts on a day the market is open, so the exit simply moves to the next open day.
+  * At that exit day's 09:30 signal: strong same side -> hold one more trading day; strong opposite -> exit now.
+  * Still holding on the contract's expiry day -> no order; the exchange cash-settles at the DDR.
+
+Orders: a limit at (or one tick inside) the best price, re-priced every POLL_S seconds, switching to the opposite
+best price for the last CROSS_MIN minutes, cancelled at the deadline. Every order carries a fixed tag such as
+MP261228EN and is looked up by it first, so a retry or a second run can never send it twice.
+
+Live: it sends real orders. To stop it, create data/prod_runs/KILL_SWITCH (or set EXCOM_KILL_SWITCH=1 in .env).
+State: data/prod_runs/autotrade_state.json. Dhan's position is the truth: if it disagrees with the state file,
+trading stops and an alert asks for a manual check (or `job_autotrade adopt`).
+
+Modules: rules.py (what to do, pure) · state.py (state file, log) · orders.py (brokers, order loop)
+· daily.py (checks and the morning/evening runs). Entry point: prod/jobs/local/job_autotrade.py.
+"""

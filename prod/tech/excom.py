@@ -13,6 +13,8 @@ Design principles (safety-first, never misused):
        - Open/pending duplicate-order guard via live `get_order_list()`
   4. Every action and rejection is appended to `data/prod_runs/excom_audit.jsonl`
      without ever recording credentials.
+  5. All Dhan traffic goes over IPv4: Dhan accepts orders only from the whitelisted static IPv4
+     (65.21.104.54 on Hetzner), and Python would otherwise prefer the server's IPv6 address.
 """
 
 from __future__ import annotations
@@ -27,10 +29,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+import socket
+
 import polars as pl
+import requests
+import urllib3.util.connection
 from dhanhq import DhanContext, dhanhq
 
-from prod.tech.config import DATA_DIR, LIMITS, PROD_REPORTS_DIR, REPO_ROOT
+from prod.tech.config import DATA_DIR, PROD_REPORTS_DIR, REPO_ROOT
+
+urllib3.util.connection.allowed_gai_family = lambda: socket.AF_INET  # see 5. above
 
 SCRIP_MASTER_URL = "https://images.dhan.co/api-data/api-scrip-master.csv"
 SCRIP_CACHE_PATH = DATA_DIR / "dhan_elecdmbl_scrips.json"
@@ -46,7 +54,7 @@ class ExComLimits:
     """Hard safety limits enforced on every order."""
 
     max_lots_per_order: int = 1
-    max_net_lots: int = LIMITS.max_open_lots
+    max_net_lots: int = 1
     max_spread_rs_mwh: float = 15.0
     max_slippage_from_mid_rs: float = 25.0
     allow_market_orders: bool = False
@@ -222,6 +230,16 @@ class DhanExCom:
             raise ExComError(f"Dhan get_order_list failed: {resp}")
         return [o for o in (resp.get("data") or []) if "ELECDMBL" in str(o.get("tradingSymbol", ""))]
 
+    def orders_allowed(self) -> tuple[bool, str]:
+        """Ask Dhan whether it accepts orders from this machine (static-IP whitelist), without placing one."""
+        h = {"access-token": os.environ["DHAN_ACCESS_TOKEN"], "client-id": os.environ["DHAN_CLIENT_ID"], "Accept": "application/json"}
+        try:
+            r = requests.get("https://api.dhan.co/v2/ip/getIP", headers=h, timeout=15).json()
+        except Exception as exc:  # noqa: BLE001
+            return False, f"IP check failed: {exc}"
+        ok = bool(r.get("ordersAllowed")) and r.get("detectedIP") in (r.get("primaryIP"), r.get("secondaryIP"))
+        return ok, f"detected {r.get('detectedIP')}, whitelisted {r.get('primaryIP')}/{r.get('secondaryIP')}, ordersAllowed={r.get('ordersAllowed')}"
+
     def place_order(
         self,
         *,
@@ -315,6 +333,19 @@ class DhanExCom:
         except ExComError as exc:
             self._audit("PLACE_ORDER_REJECTED", {"security_id": sid, "side": side, "lots": lots, "error": str(exc)})
             raise
+
+    def modify_order(self, order_id: str, *, lots: int, limit_px: float, dry_run: bool = True, confirm: str | None = None) -> dict:
+        """Re-price a pending LIMIT order (same kill-switch / LIVE confirmation as place_order)."""
+        oid = str(order_id).strip()
+        self._assert_live_allowed(dry_run, confirm)
+        if dry_run:
+            self._audit("MODIFY_ORDER_DRY_RUN", {"order_id": oid, "limit_px": limit_px})
+            return {"status": "dry_run", "order_id": oid}
+        resp = self._client.modify_order(oid, "LIMIT", "", lots, round(float(limit_px)), 0, 0, "DAY")
+        self._audit("MODIFY_ORDER_LIVE", {"order_id": oid, "limit_px": limit_px, "response": resp})
+        if resp.get("status") != "success":
+            raise ExComError(f"Dhan modify_order failed: {resp}")
+        return resp
 
     def cancel_order(
         self,
