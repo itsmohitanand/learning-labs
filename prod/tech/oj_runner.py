@@ -51,7 +51,7 @@ def mid_at_0930(client, security_id: str, symbol: str, today: dt.date) -> tuple[
     if path.exists():
         lf = (pl.read_parquet(path, columns=["recv_ts", "LTP"])
               .with_columns(pl.col("recv_ts").str.slice(11, 5).alias("hm"), pl.col("LTP").cast(pl.Float64))
-              .filter(pl.col("hm").is_between("09:00", "09:30") & (pl.col("LTP") > 0)).sort("recv_ts"))
+              .filter(pl.col("hm").is_between(pl.lit("09:00"), pl.lit("09:30")) & (pl.col("LTP") > 0)).sort("recv_ts"))
         if lf.height:
             return float(lf["LTP"][-1]), "live feed"
     try:
