@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import time
 from pathlib import Path
 
 import polars as pl
@@ -177,9 +178,17 @@ def snapshot_live_pnl(today: dt.date | None = None) -> dict:
     marks = {}
     for p in ex.get_positions():
         if int(p.get("netQty", 0)) != 0:
-            q = ex.get_quote(str(p.get("securityId")))
-            if q.mid:
-                marks[str(p.get("securityId"))] = float(q.mid)
+            sid = str(p.get("securityId"))
+            for attempt in range(3):  # Dhan's quote API is rate limited and shared with the dashboard's polling
+                try:
+                    q = ex.get_quote(sid)
+                    if q.mid:
+                        marks[sid] = float(q.mid)
+                    break
+                except Exception as exc:
+                    if attempt == 2:
+                        print(f"quote for {sid} failed 3 times, marking at cost: {exc}", flush=True)
+                    time.sleep(1.5 * (attempt + 1))
     led = pnl_ledger(trades, marks)
     snap = {"ts": dt.datetime.now().isoformat(timespec="seconds"), **{k: v for k, v in led.items() if k != "events"}}
     SNAPSHOTS_PATH.parent.mkdir(parents=True, exist_ok=True)

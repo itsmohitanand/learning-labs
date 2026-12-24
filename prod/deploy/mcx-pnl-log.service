@@ -6,5 +6,6 @@ After=network-online.target
 Type=oneshot
 WorkingDirectory=/opt/mcx-trader
 Environment=TZ=Asia/Kolkata
+Environment=GOOGLE_APPLICATION_CREDENTIALS=/opt/mcx-trader/.gcloud_adc.json
 ExecStart=/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_log_live_pnl --gcs --bucket learning-labs-mcx-feed
 TimeoutStartSec=300

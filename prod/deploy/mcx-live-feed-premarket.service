@@ -1,0 +1,6 @@
+[Unit]
+Description=Restart the MCX live feed before the 09:00 IST open (fresh socket, scrip list and code)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart mcx-live-feed.service

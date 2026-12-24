@@ -1,0 +1,9 @@
+[Unit]
+Description=MCX live feed pre-market restart, Mon-Fri 08:45 IST (03:15 UTC)
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 03:15:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target
