@@ -202,8 +202,13 @@ def compute_monthly_ddr_map(dam_daily: pl.DataFrame) -> dict[tuple[int, int], fl
     return {(int(r["yr"]), int(r["mo"])): float(r["ddr"]) for r in agg.iter_rows(named=True)}
 
 
-def validate_morning_readiness(rtm_15min: pl.DataFrame, trade_date: dt.date, min_block: int = 35) -> tuple[bool, str]:
-    """Fail-closed check ensuring RTM(t, 00:00-09:00 IST) is completely cleared before trading."""
+def validate_morning_readiness(rtm_15min: pl.DataFrame, trade_date: dt.date, min_block: int = 39) -> tuple[bool, str]:
+    """Fail-closed check that RTM(t) is cleared through block 39 (09:45-10:00 IST) before scoring.
+
+    rtm_t_morn_spd averages hours 6-9 (06:00-10:00), so every training row has blocks 0-39. Checking only up to
+    block 35 let the 10:00 signal run on data refreshed at 07:50, without the 09:00-10:00 blocks, and score a
+    feature the model never saw built that way. Those blocks clear before 10:00.
+    """
     sub = rtm_15min.filter((pl.col("date") == trade_date) & (pl.col("block_idx") <= min_block))
     n = sub.height
     expected = min_block + 1
