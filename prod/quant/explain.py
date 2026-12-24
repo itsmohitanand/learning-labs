@@ -189,3 +189,49 @@ def grouped_display(names, x, pair_mu, pair_p, trade_date=None) -> list[dict]:
         })
     out.sort(key=lambda d: -abs(d["mu"]))
     return out
+
+
+def explain_forecast_seeds(
+    model: DeltaDAMModel,
+    feature_cols: list[str],
+    x_today: np.ndarray,
+    vol14_today: float,
+    X_hist: np.ndarray,
+    vol14_hist: np.ndarray,
+    *,
+    n_seeds: int = 10,
+    pairs_per_seed: int = 8,
+    n_background: int = 64,
+    trade_date=None,
+) -> dict:
+    """explain_forecast repeated over seeds (each its own background days and permutations), combined.
+
+    Per readable row: mean over seeds, `seeds` (each seed's value) and `mu_se` = sd across seeds / sqrt(n_seeds),
+    the uncertainty of the mean, covering both background choice and permutation sampling.
+    """
+    t0 = time.time()
+    runs = [
+        explain_forecast(model, feature_cols, x_today, vol14_today, X_hist, vol14_hist,
+                         n_background=n_background, n_pairs=pairs_per_seed, seed=s, trade_date=trade_date)
+        for s in range(n_seeds)
+    ]
+    k = np.sqrt(n_seeds)
+    display = []
+    for row in runs[0]["display"]:
+        mu = np.array([next(d["mu"] for d in r["display"] if d["name"] == row["name"]) for r in runs])
+        pu = np.array([next(d["p_up"] for d in r["display"] if d["name"] == row["name"]) for r in runs])
+        display.append({**row, "mu": round(float(mu.mean()), 2), "mu_se": round(float(mu.std(ddof=1) / k), 2),
+                        "p_up": round(float(pu.mean()), 4), "p_up_se": round(float(pu.std(ddof=1) / k), 4),
+                        "seeds": [round(float(v), 1) for v in mu]})
+    display.sort(key=lambda d: -abs(d["mu"]))
+    base = np.array([r["base_mu"] for r in runs])
+    base_p = np.array([r["base_p_up"] for r in runs])
+    return {
+        "method": f"permutation SHAP, end-to-end, {n_seeds} seeds x {2 * pairs_per_seed} antithetic permutations, "
+                  f"{n_background} background days per seed, common random numbers",
+        "base_mu": round(float(base.mean()), 2), "base_mu_se": round(float(base.std(ddof=1) / k), 2),
+        "mu": runs[0]["mu"], "base_p_up": round(float(base_p.mean()), 4), "p_up": runs[0]["p_up"],
+        "n_background": n_background, "n_seeds": n_seeds, "n_permutations": 2 * pairs_per_seed * n_seeds,
+        "n_evals": int(sum(r["n_evals"] for r in runs)), "seconds": round(time.time() - t0, 1),
+        "display": display,
+    }

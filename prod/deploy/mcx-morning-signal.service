@@ -13,7 +13,7 @@ ExecCondition=/usr/bin/test -f /opt/mcx-trader/prod_models/latest.pkl
 # readiness check then blocks the run and a retry slot tries again).
 ExecStartPre=-/opt/mcx-trader/.venv/bin/python -c "from prod.tech.data_refresh import refresh_iex; print(refresh_iex())"
 ExecStart=/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_1000_morning_entry --dry-run
-# Feature attributions for the dashboard (~1.5 min on 2 cores; failure never affects the signal).
-ExecStartPost=-/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_explain_signal --pairs 60
+# Feature attributions for the dashboard: 10 seeds x 8 pairs (~2.5 min on 2 cores; failure never affects the signal).
+ExecStartPost=-/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_explain_signal --seeds 10 --pairs 8
 TimeoutStartSec=20min
 Nice=10

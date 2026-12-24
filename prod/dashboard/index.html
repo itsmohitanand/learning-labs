@@ -307,18 +307,31 @@
           · P(up) {{ (shapData.pBase * 100).toFixed(0) }}% → {{ (shapData.p * 100).toFixed(1) }}%
         </span>
       </div>
-      <div v-for="r in shapData.rows" :key="r.name" style="display:grid; grid-template-columns: 270px 1fr 1fr 120px; align-items:center; gap:6px; font-size:12px; margin:3px 0;">
-        <span :title="r.key" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{{ r.name }} <span class="muted" v-if="r.value">({{ r.value }})</span></span>
-        <div style="display:flex; justify-content:flex-end;"><div v-if="r.mu < 0" :style="{ width: (100 * -r.mu / shapData.max) + '%', height: '12px', background: 'var(--red)', borderRadius: '2px 0 0 2px' }"></div></div>
-        <div style="display:flex;"><div v-if="r.mu > 0" :style="{ width: (100 * r.mu / shapData.max) + '%', height: '12px', background: 'var(--green)', borderRadius: '0 2px 2px 0' }"></div></div>
-        <span class="muted" style="font-variant-numeric: tabular-nums;" :title="'P(up) effect ' + sign(r.p_up * 100) + Math.abs(r.p_up * 100).toFixed(1) + ' pts'">
-          <span :class="r.mu < 0 ? 'neg' : 'pos'">{{ sign(r.mu) }}{{ Math.abs(Math.round(r.mu)) }}</span> ±{{ Math.round(r.mu_se) }}
-        </span>
-      </div>
+      <svg :viewBox="'0 0 1100 ' + shapData.h" style="width:100%;" :style="{ height: shapData.h + 'px' }">
+        <g v-for="t in shapData.ticks" :key="t.v">
+          <line :x1="t.x" y1="4" :x2="t.x" :y2="shapData.h - 22" :stroke="t.v === 0 ? 'var(--muted)' : 'var(--grid)'" stroke-width="1" />
+          <text :x="t.x" :y="shapData.h - 8" text-anchor="middle" fill="var(--muted)" font-size="10">{{ t.v > 0 ? '+' : '' }}{{ t.v }}</text>
+        </g>
+        <g v-for="(r, i) in shapData.rows" :key="r.name">
+          <title>{{ r.key }} · P(up) effect {{ sign(r.p_up * 100) }}{{ Math.abs(r.p_up * 100).toFixed(1) }} pts{{ r.seeds ? ' · seeds: ' + r.seeds.join(', ') : '' }}</title>
+          <text x="320" :y="i * 26 + 18" text-anchor="end" fill="var(--text)" font-size="12">{{ r.name }}<tspan v-if="r.value" fill="var(--muted)"> ({{ r.value }})</tspan></text>
+          <rect :x="Math.min(shapData.x0, r.x)" :y="i * 26 + 7" :width="Math.max(Math.abs(r.x - shapData.x0), 1)" height="14" rx="2"
+                :fill="r.mu < 0 ? 'var(--red)' : 'var(--green)'" :opacity="r.rest ? 0.35 : 0.8" />
+          <circle v-for="(sx, k) in r.sx" :key="k" :cx="sx" :cy="i * 26 + 14" r="2.2" fill="var(--text)" opacity="0.4" />
+          <g v-if="r.lo !== null" stroke="var(--text)" stroke-width="1.5">
+            <line :x1="r.lo" :y1="i * 26 + 14" :x2="r.hi" :y2="i * 26 + 14" />
+            <line :x1="r.lo" :y1="i * 26 + 9" :x2="r.lo" :y2="i * 26 + 19" />
+            <line :x1="r.hi" :y1="i * 26 + 9" :x2="r.hi" :y2="i * 26 + 19" />
+          </g>
+          <text x="950" :y="i * 26 + 18" font-size="12" font-weight="600" :fill="r.mu < 0 ? 'var(--red)' : 'var(--green)'">{{ sign(r.mu) }}{{ Math.abs(Math.round(r.mu)) }}</text>
+          <text x="1000" :y="i * 26 + 18" font-size="11" fill="var(--muted)">{{ r.mu_se != null ? '±' + Math.round(r.mu_se) : '' }}</text>
+        </g>
+      </svg>
       <div class="sub">
-        Other {{ shapData.nRest }} features together: {{ sign(shapData.rest) }}₹{{ fmt(Math.abs(shapData.rest)) }}.
-        Red pushes the predicted ΔDAM down, green up; average day = mean forecast over {{ shapData.nBg }} days of the past year.
-        ± is the sampling error; hover for the effect on P(up). {{ shapData.secs }}s, {{ shapData.nEvals }} model evaluations.
+        Red pushes the predicted ΔDAM down, green up. Average day = mean forecast over {{ shapData.nBg }} past days.
+        <template v-if="shapData.nSeeds">Bar = mean of {{ shapData.nSeeds }} seeds (dots; each its own background days), whisker and ± = uncertainty of the mean (seed spread ÷ √{{ shapData.nSeeds }}).</template>
+        <template v-else>± = sampling error.</template>
+        Hover a row for its P(up) effect. {{ shapData.secs }}s, {{ shapData.nEvals }} model evaluations.
       </div>
     </div>
 
@@ -563,12 +576,24 @@ createApp({
     },
     shapData() {
       const s = this.state.shap;
-      if (!s || !s.features || s.trade_date !== (this.state.signal || {}).trade_date) return null;
+      if (!s || !(s.display || s.features) || s.trade_date !== (this.state.signal || {}).trade_date) return null;
       const all = s.display || s.features.map(r => ({ name: r.feature, key: r.feature, value: '', mu: r.mu, mu_se: r.mu_se, p_up: r.p_up }));
       const top = all.slice(0, 12);
-      const rest = all.slice(12).reduce((a, r) => a + r.mu, 0);
+      const others = all.slice(12);
+      const nSeeds = top[0] && top[0].seeds ? top[0].seeds.length : 0;
+      const restSeeds = nSeeds ? top[0].seeds.map((_, k) => others.reduce((a, r) => a + r.seeds[k], 0)) : null;
+      const restMu = others.reduce((a, r) => a + r.mu, 0);
+      const sd = v => Math.sqrt(v.reduce((a, x) => a + (x - v.reduce((b, y) => b + y, 0) / v.length) ** 2, 0) / (v.length - 1));
+      const rows = top.concat([{ name: 'Other ' + others.length + ' features', key: 'sum of the remaining features', value: '', rest: true,
+        mu: restMu, mu_se: restSeeds ? sd(restSeeds) / Math.sqrt(nSeeds) : null, p_up: others.reduce((a, r) => a + r.p_up, 0), seeds: restSeeds }]);
+      const ext = Math.max(...rows.map(r => Math.max(Math.abs(r.mu) + 2 * (r.mu_se || 0), ...(r.seeds || []).map(Math.abs))), 1) * 1.05;
+      const step = [25, 50, 100, 150, 200, 250, 500, 1000, 2000].find(st => ext / 4 <= st) || 2000;
+      const lim = 4 * step, x0 = 335 + 300, sc = 300 / lim, X = v => x0 + v * sc;
       return {
-        rows: top, max: Math.max(...top.map(r => Math.abs(r.mu)), 1), rest, nRest: all.length - top.length,
+        rows: rows.map(r => ({ ...r, x: X(r.mu), sx: (r.seeds || []).map(X),
+          lo: r.mu_se != null ? X(r.mu - r.mu_se) : null, hi: r.mu_se != null ? X(r.mu + r.mu_se) : null })),
+        ticks: [-4, -3, -2, -1, 0, 1, 2, 3, 4].map(k => ({ v: k * step, x: X(k * step) })),
+        x0, h: rows.length * 26 + 30, nSeeds,
         base: s.base_mu, mu: s.mu, pBase: s.base_p_up, p: s.p_up, nBg: s.n_background, secs: s.seconds, nEvals: s.n_evals,
       };
     },

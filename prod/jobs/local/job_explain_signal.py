@@ -16,7 +16,7 @@ import json
 import numpy as np
 import polars as pl
 
-from prod.quant.explain import explain_forecast
+from prod.quant.explain import explain_forecast_seeds
 from prod.quant.features import build_feature_table
 from prod.quant.models import DeltaDAMModel
 from prod.tech.config import IEX_DIR, MODEL_ARTIFACT_DIR, PROD_REPORTS_DIR, PSP_DIR, WEATHER_DIR
@@ -26,7 +26,8 @@ from prod.tech.data_feeds import load_iex_bundle, load_psp_weighted_weather
 def main() -> int:
     ap = argparse.ArgumentParser(description="SHAP attributions for today's MorningPulse forecast")
     ap.add_argument("--date", default=None)
-    ap.add_argument("--pairs", type=int, default=100, help="Antithetic permutation pairs (cost ~114 evals each)")
+    ap.add_argument("--seeds", type=int, default=10, help="Repeats, each with its own background days")
+    ap.add_argument("--pairs", type=int, default=8, help="Antithetic permutation pairs per seed (~114 evals each)")
     args = ap.parse_args()
     day = dt.date.fromisoformat(args.date) if args.date else dt.date.today()
     sig_path = PROD_REPORTS_DIR / f"signal_{day.isoformat()}.json"
@@ -41,11 +42,11 @@ def main() -> int:
     row = df.filter(pl.col("date") == day)
     month0 = day.replace(day=1)
     hist = df.filter((pl.col("date") < month0) & (pl.col("date") >= month0.replace(year=month0.year - 1)))
-    res = explain_forecast(
+    res = explain_forecast_seeds(
         model, feature_cols,
         row.select(feature_cols).to_numpy()[0], float(row["vol14_ddam"][0]),
         hist.select(feature_cols).to_numpy(), hist["vol14_ddam"].to_numpy(),
-        n_pairs=args.pairs, trade_date=day,
+        n_seeds=args.seeds, pairs_per_seed=args.pairs, trade_date=day,
     )
     sig = json.loads(sig_path.read_text())
     res.update(trade_date=day.isoformat(), signal_mu=sig.get("mu_rs_mwh"),
