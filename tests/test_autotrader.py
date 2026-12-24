@@ -31,7 +31,7 @@ def test_rules() -> None:
     assert at.morning_action(None, D, WEAK_SIG, CONTRACT)[0] == "NONE"
     assert at.morning_action(None, D, None, CONTRACT)[0] == "NONE"
     assert at.morning_action(None, D, {**SHORT_SIG, "in_delivery_month": False}, CONTRACT)[0] == "NONE"
-    assert at.morning_action(None, D, {**SHORT_SIG, "model_month": "2026-11"}, CONTRACT)[0] == "NONE"
+    assert at.morning_action(None, D, {**SHORT_SIG, "model_month": "2026-11"}, CONTRACT)[0] == "ENTER_SELL"  # old model OK
     assert at.morning_action(None, D, SHORT_SIG, None)[0] == "NONE"                      # expiry day: no contract
     assert at.morning_action(pos(), D, SHORT_SIG, CONTRACT)[0] == "HOLD"                  # entry day rerun
     assert at.morning_action(pos(), nxt, SHORT_SIG, CONTRACT)[0] == "EXTEND"              # same side again

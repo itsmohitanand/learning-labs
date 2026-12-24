@@ -53,8 +53,6 @@ def morning_action(pos: Position | None, today: dt.date, signal: dict | None, co
     s = strong_side(signal)
     if s == 0:
         return "NONE", (signal or {}).get("signal_reason", "no signal today")
-    if signal.get("model_month") != f"{today:%Y-%m}":
-        return "NONE", f"model is for {signal.get('model_month')}, not {today:%Y-%m}: push this month's model"
     if contract is None:
         return "NONE", "no delivery-month contract before its expiry day"
     return ("ENTER_BUY" if s > 0 else "ENTER_SELL"), signal.get("signal_reason", "")

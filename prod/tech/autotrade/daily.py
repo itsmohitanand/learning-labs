@@ -84,6 +84,8 @@ def run(phase: str) -> str:
             return _done(phase, "NONE", "no position and no delivery-month contract", notify_it=False)
         start, deadline = MORNING if phase == "morning" else EVENING
         signal = wait_for_signal(today, until=deadline) if phase == "morning" else None
+        if signal and signal.get("model_month") != f"{today:%Y-%m}":  # still trades on it; just a reminder
+            notify(f"Trading on the {signal.get('model_month')} model: train and push the {today:%Y-%m} model when you can.")
         while dt.datetime.now().time() < start:
             time.sleep(5)
         if not market_open_today(broker, sid, today, until=deadline):

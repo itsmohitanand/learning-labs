@@ -7,7 +7,7 @@ Fail-closed guards:
   - Refuses weekends (Sat/Sun — MCX closed).
   - Refuses incomplete morning IEX RTM(t) (see validate_morning_readiness).
   - Refuses missing/null live weather features (no silent 0.0 fill!).
-  - Records the model's month (`model_month`): the auto-trader only enters on this month's model.
+  - Records the model's month (`model_month`): the auto-trader reminds you when it is not this month's.
 """
 
 from __future__ import annotations
