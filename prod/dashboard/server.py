@@ -150,6 +150,10 @@ class StateProvider:
         next_row = dam.filter(pl.col("date") == today + dt.timedelta(days=1))
         today_mcp = float(today_row["mcp_rs_mwh"][0]) if not today_row.is_empty() else float(dec["mcp_rs_mwh"][-1])
         next_mcp = float(next_row["mcp_rs_mwh"][0]) if not next_row.is_empty() else None
+        if next_mcp is None:  # the IEX files refresh at 15:10 and 23:45; the DAM15 job fetches it at 15:55-16:00 and 18:00
+            d15 = self._strategies_state().get("dam15") or {}
+            if d15.get("dam_tomorrow") and (d15.get("ts") or "")[:10] == today.isoformat():
+                next_mcp = float(d15["dam_tomorrow"])
         actual_ddam = round(next_mcp - today_mcp, 2) if next_mcp is not None else None
         return {
             "days_locked": dec.height,
