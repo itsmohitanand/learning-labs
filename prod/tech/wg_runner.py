@@ -142,6 +142,9 @@ def run_wg_entry(trade_date: dt.date | None = None, *, bid: float | None = None,
     base = {"strategy": "ELECDMBL_WeekGap_Paper", "trade_date": t.isoformat()}
     if t.isoweekday() >= 6:
         return {**base, "status": "WEEKEND_CLOSED"}
+    c0 = delivery_contract(t)
+    if c0 is not None and bid is None and not _is_trading_day(t, c0["security_id"]):
+        return {**base, "status": "MARKET_CLOSED", "reason": "the contract has not traded today (holiday or no trading)"}
     if not artifact.exists():
         return {**base, "status": "NO_MODEL", "reason": f"Missing {artifact}. Run: uv run python -m prod.jobs.training.train_week_model"}
 
@@ -214,10 +217,18 @@ def run_wg_entry(trade_date: dt.date | None = None, *, bid: float | None = None,
 
 
 # ------------------------------------------------------------------ exit
-def _is_trading_day(day: dt.date, symbol: str) -> bool:
-    """A day counts if the live feed shows a two-sided quote that day; without a feed, weekdays minus holidays."""
-    if (LIVE_FEED_DIR / day.isoformat()).exists():
-        return _feed_quote(symbol, day, None) is not None
+def _is_trading_day(day: dt.date, security_id: str) -> bool:
+    """Did the contract trade on `day` (Dhan 1-minute candles)? If Dhan cannot say: weekdays minus India holidays.
+
+    (Not the live-feed folder: the feed reconnects and stores the last book on closed days too.)"""
+    from prod.tech.excom import DhanExCom
+
+    try:
+        traded = DhanExCom().traded_today(security_id, day)
+    except Exception:  # noqa: BLE001
+        traded = None
+    if traded is not None:
+        return traded
     return day.isoweekday() <= 5 and day not in INDIA_HOLIDAYS
 
 
@@ -230,7 +241,7 @@ def run_wg_close(day: dt.date | None = None, *, bid: float | None = None, ask: f
         return {"status": "FLAT", "date": d.isoformat()}
     if d <= dt.date.fromisoformat(pos["entry_date"]) or pos.get("last_counted") == d.isoformat():
         return {"status": "HOLD", "date": d.isoformat(), "days_held": pos["days_held"]}
-    if not _is_trading_day(d, pos["ticker"]):
+    if not _is_trading_day(d, pos["security_id"]):
         return {"status": "HOLD", "date": d.isoformat(), "reason": "not a trading day", "days_held": pos["days_held"]}
     pos["days_held"] = int(pos["days_held"]) + 1
     pos["last_counted"] = d.isoformat()

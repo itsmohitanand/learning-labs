@@ -29,7 +29,7 @@ import polars as pl
 
 from prod.tech.config import DATA_DIR, IEX_DIR, PROD_REPORTS_DIR, REPO_ROOT
 from prod.tech.costs import CONTRACT, exact_leg_fees_rs
-from prod.tech.excom import KILL_SWITCH_PATH, DhanExCom, _load_dotenv
+from prod.tech.excom import KILL_SWITCH_PATH, DhanExCom, ExComError, _load_dotenv
 from prod.tech.autotrade.state import load_position
 from prod.tech.pnl_log import TRADES_PATH, candle_closes, feed_mids, fill_mark_gaps, month_pnl_curve, refresh_trade_log
 from prod.tech.gcs_sync import INPUT_FILES, SYNC_STATUS_PATH, inspect_input_file, sync_all_inputs
@@ -53,6 +53,7 @@ class StateProvider:
         self._pnl_sig: tuple | None = None
         self._pnl_refreshing = False
         self._pnl_error: str | None = None
+        self._closed_note: tuple[float, dict] | None = None
 
     def _get_excom(self) -> DhanExCom:
         if self._excom is None:
@@ -66,13 +67,18 @@ class StateProvider:
                 return self._dhan_cache
             try:
                 ex = self._get_excom()
-                q = ex.get_quote(self.security_id)
                 positions = ex.get_positions()
                 orders = ex.get_orders()
+                q, quote_note = None, None
+                try:
+                    q = ex.get_quote(self.security_id, retry=False)  # no retry here: the page polls every few seconds
+                except ExComError as exc:
+                    quote_note = self._closed_day_note(ex, exc)
                 self._dhan_cache = {
                     "ok": True,
                     "error": None,
-                    "quote": {
+                    "quote_note": quote_note,
+                    "quote": None if q is None else {
                         "security_id": q.security_id,
                         "trading_symbol": q.trading_symbol,
                         "ltp": q.ltp,
@@ -84,10 +90,14 @@ class StateProvider:
                         "volume": q.volume,
                         "oi": q.oi,
                         "last_trade_time": q.last_trade_time,
+                        "source": q.source,
                     },
                     "positions": positions,
                     "orders": orders,
                 }
+                if q is None:
+                    self._last_dhan_ts = time.monotonic()
+                    return self._dhan_cache
                 if q.mid > 0:
                     now_dt = dt.datetime.now()
                     if self._live_pts and self._live_pts[-1]["dt"][:10] != now_dt.date().isoformat():
@@ -111,6 +121,19 @@ class StateProvider:
                 else:
                     self._dhan_cache = {**self._dhan_cache, "ok": False, "error": str(exc)}
             return self._dhan_cache
+
+    def _closed_day_note(self, ex: DhanExCom, exc: Exception) -> dict:
+        """Quote unavailable: say whether the market is simply closed today, with the last traded price
+        (Dhan's quote servers are often down on closed days). Cached for 5 minutes."""
+        now = time.monotonic()
+        if self._closed_note and now - self._closed_note[0] < 300:
+            return self._closed_note[1]
+        traded = ex.traded_today(self.security_id, dt.date.today())
+        last = ex.last_traded(self.security_id)
+        note = {"market": {True: "open", False: "closed"}.get(traded, "unknown"), "error": str(exc)[:300],
+                "last_px": last[0] if last else None, "last_at": last[1] if last else None}
+        self._closed_note = (now, note)
+        return note
 
     def _mtd_ddr(self) -> dict:
         dam_path = IEX_DIR / "dam_daily.parquet"
@@ -250,7 +273,8 @@ class StateProvider:
         side = 1 if net_qty > 0 else (-1 if net_qty < 0 else 0)
         lots = abs(net_qty)
         entry_px = self._entry_px(active)
-        mark_px = float(q.get("mid") or q.get("ltp") or 0.0)
+        note = dhan.get("quote_note") or None
+        mark_px = float(q.get("mid") or q.get("ltp") or (note or {}).get("last_px") or 0.0)  # closed day: last trade
 
         gross_rs = 0.0
         est_fee_rs = 0.0
@@ -277,6 +301,7 @@ class StateProvider:
             "dhan_ok": dhan["ok"],
             "dhan_error": dhan["error"],
             "quote": q,
+            "quote_note": note,
             "position": {
                 "is_open": bool(active),
                 "symbol": active.get("tradingSymbol") if active else q.get("trading_symbol", "ELECDMBL-30Dec2026-FUT"),

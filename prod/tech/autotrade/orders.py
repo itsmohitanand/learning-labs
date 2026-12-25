@@ -22,6 +22,9 @@ class Broker:
     def quote(self, sid):
         return self.ex.get_quote(sid)
 
+    def traded_today(self, sid, day):
+        return self.ex.traded_today(sid, day)
+
     def net_lots(self) -> int:
         return sum(int(p.get("netQty", 0)) for p in self.ex.get_positions())
 

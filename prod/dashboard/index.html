@@ -85,6 +85,10 @@
         <div class="label">Live Quote (MCX)</div>
         <div class="val">₹{{ fmt(state.quote?.ltp) }}</div>
         <div class="sub">Bid ₹{{ fmt(state.quote?.bid) }} / Ask ₹{{ fmt(state.quote?.ask) }} (Spd ₹{{ fmt(state.quote?.spread) }}) · OI {{ state.quote?.oi }} · Vol {{ state.quote?.volume }}</div>
+        <div v-if="state.quote?.source === 'feed'" class="sub">from the live feed (Dhan quote API down)</div>
+        <div v-if="state.quote_note" class="sub" :class="state.quote_note.market === 'closed' ? '' : 'warn'">
+          {{ state.quote_note.market === 'closed' ? 'Market closed today' : 'No live quote (' + state.quote_note.market + ' market)' }}
+          · last trade ₹{{ fmt(state.quote_note.last_px) }} at {{ state.quote_note.last_at || '?' }}</div>
       </div>
 
       <div class="card">
@@ -368,7 +372,7 @@
                 · {{ ojSig.signal_side > 0 ? 'BUY signal' : ojSig.signal_side < 0 ? 'SELL signal' : 'no trade (needs ±₹' + ojSig.threshold_rs_mwh + ')' }}
                 <span class="muted">({{ ojSig.trade_date }} {{ (ojSig.scored_at || '').slice(11, 16) }} · {{ ojSig.model }} · 09:30 price ₹{{ fmt(ojSig.data_check?.price_0930) }} from {{ ojSig.data_check?.price_0930_source }})</span>
               </template>
-              <span v-else-if="ojSig" class="neg"><strong>{{ ojSig.status }}</strong> ({{ ojSig.trade_date }}) — {{ ojSig.reason }}</span>
+              <span v-else-if="ojSig" :class="ojSig.status === 'MARKET_CLOSED' ? 'muted' : 'neg'"><strong>{{ ojSig.status }}</strong> ({{ ojSig.trade_date }}) — {{ ojSig.reason }}</span>
               <span v-else class="muted">Pending (scores at 23:05 IST)</span>
             </td>
           </tr>
@@ -635,12 +639,13 @@ createApp({
       if (sig && sig.status && !['OK', 'PENDING', 'WEEKEND_CLOSED'].includes(sig.status))
         out.push('MorningPulse signal ' + sig.status + ': ' + (sig.reason || sig.signal_reason || ''));
       const oj = this.ojSig;
-      if (oj && oj.trade_date === today && oj.status !== 'OK') out.push('OJ signal ' + oj.status + ': ' + oj.reason);
+      if (oj && oj.trade_date === today && !['OK', 'MARKET_CLOSED'].includes(oj.status)) out.push('OJ signal ' + oj.status + ': ' + oj.reason);
       if (oj && oj.status === 'OK' && (oj.missing_features || []).length) out.push('OJ inputs missing: ' + oj.missing_features.join(', '));
       if (st.strategies?.position?.exit_overdue) out.push('An exit did not fill: the position is still open, check Dhan');
       const t = st.dhan_token;
       if (t && (t.hours_left == null || t.hours_left < 6)) out.push('Dhan token: ' + (t.hours_left == null ? 'unknown' : t.hours_left + 'h left') + (t.error ? ' — ' + t.error : ''));
       if (st.dhan_ok === false) out.push('Dhan API error: ' + (st.dhan_error || ''));
+      if (st.quote_note && st.quote_note.market !== 'closed') out.push('Dhan quotes down while the market is ' + st.quote_note.market + ': ' + st.quote_note.error);
       if (st.kill_switch) out.push('Kill switch is ON: the auto-trader will not trade');
       const y = st.system || {};
       if ((y.disk_pct || 0) >= 85) out.push('Disk ' + y.disk_pct + '% full (' + y.disk_free_gb + ' GB free)');

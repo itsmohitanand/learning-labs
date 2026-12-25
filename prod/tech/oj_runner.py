@@ -21,7 +21,7 @@ from prod.quant.models.overnight_jump import OvernightJumpModel, add_market_feat
 from prod.tech.config import DATA_DIR, IEX_DIR, MODEL_ARTIFACT_DIR, PROD_REPORTS_DIR, PSP_DIR, WEATHER_DIR
 from prod.tech.data_feeds import load_iex_bundle, load_psp_weighted_weather
 from prod.tech.data_refresh import refresh_iex
-from prod.tech.excom import DhanExCom, load_elecdmbl_scrips
+from prod.tech.excom import DhanExCom, ExComError, load_elecdmbl_scrips
 from prod.tech.notify import notify
 from prod.tech.pnl_log import candle_closes
 
@@ -130,7 +130,14 @@ def _run(today: dt.date, live: bool) -> dict:
     else:
         c = front_contract(today)
         ex = DhanExCom()
-        q = ex.get_quote(c["security_id"])
+        if ex.traded_today(c["security_id"], today) is False:  # holiday: no intraday prices, no trade tonight
+            sig.update(status="MARKET_CLOSED", reason="the contract did not trade today (holiday or no trading)")
+            return _write(today, sig)
+        try:
+            q = ex.get_quote(c["security_id"])  # REST (retried), else the live feed's book
+        except ExComError as exc:
+            sig["reason"] = f"no live bid/ask: {exc}"
+            return _write(today, sig)
         mid = 0.5 * (q.bid + q.ask)
         m930, src = mid_at_0930(ex._client, c["security_id"], c["trading_symbol"], today)
         sig["data_check"].update(price_0930=m930, price_0930_source=src, live_mid=round(mid, 1))
@@ -161,7 +168,7 @@ def _run(today: dt.date, live: bool) -> dict:
 
 
 def _write(today: dt.date, sig: dict) -> dict:
-    if sig["status"] != "OK":
+    if sig["status"] not in ("OK", "MARKET_CLOSED"):
         notify(f"OJ signal {sig['status']} for {today}: {sig.get('reason')} (no OJ trade tonight)")
     PROD_REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     (PROD_REPORTS_DIR / f"oj_signal_{today.isoformat()}.json").write_text(json.dumps(sig, indent=2))

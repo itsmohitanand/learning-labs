@@ -157,7 +157,92 @@ def test_order_loop() -> None:
     assert orders.work_order(b, "1", "SELL", 1, "T4", soon) is None and b.placed == 0
 
 
+def test_market_open_with_quote_outage() -> None:
+    from prod.tech.autotrade import daily
+    daily.log = lambda *a, **k: None
+    real_sleep, daily.time.sleep = daily.time.sleep, (lambda s: None)
+    today = dt.date(2026, 12, 25)
+    past = (dt.datetime.now() - dt.timedelta(minutes=1)).time()
+
+    class B:
+        def __init__(self, quote, traded):
+            self._q, self._t = quote, traded
+
+        def quote(self, sid):
+            if isinstance(self._q, Exception):
+                raise self._q
+            return self._q
+
+        def traded_today(self, sid, day):
+            return self._t
+
+    down = RuntimeError("502 Bad Gateway")
+    assert daily.market_open_today(B(down, True), "1", today, past) is True        # quotes down, candles say open
+    assert daily.market_open_today(B(down, False), "1", today, past) is False      # quotes down on a holiday: closed
+    assert daily.market_open_today(B(down, None), "1", today, past) is None        # both down: unknown, no guess
+    rest = SimpleNamespace(last_trade_time="25/12/2026 09:31:02", source="dhan")
+    assert daily.market_open_today(B(rest, None), "1", today, past) is True
+    feed = SimpleNamespace(last_trade_time="", source="feed")                       # the feed's book carries no date
+    assert daily.market_open_today(B(feed, False), "1", today, past) is False
+    daily.time.sleep = real_sleep
+
+
+def test_feed_quote() -> None:
+    import json
+    import tempfile
+    from pathlib import Path
+    from prod.tech import excom
+
+    tmp = Path(tempfile.mkdtemp()) / "book.json"
+    excom.FEED_BOOK_PATH = tmp
+    now = dt.datetime.now()
+    def iso(t):
+        return t.isoformat(timespec="seconds")
+
+    book = {"1": {"bid": 5950, "ask": 5956, "ltp": 5952, "ltt": "10:01:00", "volume": 5, "prev_close": 5900,
+                  "recv_ts": iso(now - dt.timedelta(minutes=40))}}
+    def write(**kw):
+        tmp.write_text(json.dumps({"updated": iso(now), "connected_since": iso(now - dt.timedelta(hours=1)),
+                                   "last_error": None, "book": book, **kw}))
+    write()  # quiet market: the book is 40 min old but came on the live connection -> valid
+    q, why = excom.feed_quote("1")
+    assert q and q.mid == 5953 and q.source == "feed" and q.last_trade_time == "", why
+    write(connected_since=None, last_error="502")  # socket down
+    assert excom.feed_quote("1")[0] is None
+    write(updated=iso(now - dt.timedelta(minutes=2)))  # feed process stopped writing
+    assert excom.feed_quote("1")[0] is None
+    write(connected_since=iso(now - dt.timedelta(minutes=5)))  # book from an older connection
+    assert excom.feed_quote("1")[0] is None
+    assert excom.feed_quote("2")[0] is None  # no book for that contract
+
+
+def test_quote_falls_back_to_feed() -> None:
+    from prod.tech import excom
+
+    ex = excom.DhanExCom.__new__(excom.DhanExCom)
+    ex._last_quote_ts = ex._rest_down_until = 0.0
+    ex.last_quote_error = None
+    ex._validate_security = lambda sid: {"trading_symbol": "X"}
+    ex._audit = lambda *a, **k: None
+    calls = []
+    ex._client = SimpleNamespace(quote_data=lambda **k: calls.append(1) or {"status": "failure", "remarks": "502", "data": ""})
+    excom.QUOTE_RETRY_S = (0.0, 0.0)
+    fake = excom.LiveQuote("1", "X", 1, 10, 12, 2, 11, 0, 0, 0, "", source="feed")
+    excom.feed_quote = lambda sid, sym="": (fake, "ok")
+    assert ex.get_quote("1").source == "feed" and len(calls) == 3
+    assert ex.get_quote("1").source == "feed" and len(calls) == 3  # REST known down: straight to the feed
+    excom.feed_quote = lambda sid, sym="": (None, "feed disconnected")
+    try:
+        ex.get_quote("1")
+        raise AssertionError("expected ExComError")
+    except excom.ExComError as exc:
+        assert "feed disconnected" in str(exc)
+
+
 if __name__ == "__main__":
+    test_market_open_with_quote_outage()
+    test_feed_quote()
+    test_quote_falls_back_to_feed()
     test_rules()
     test_oj_rules()
     test_dam15_rules()

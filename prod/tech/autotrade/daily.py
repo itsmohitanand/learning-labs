@@ -48,17 +48,33 @@ def preflight(broker) -> None:
         raise Halt(f"Dhan does not accept orders from this server: {why}")
 
 
-def market_open_today(broker, sid: str, today: dt.date, until: dt.time) -> bool:
-    """True once the contract trades today (checked until `until`). Weekends and exchange holidays come out False.
+def market_open_today(broker, sid: str, today: dt.date, until: dt.time) -> bool | None:
+    """True once the contract trades today, False on a closed day (weekend, exchange holiday), None if Dhan's market
+    data cannot tell (checked every 30 s until `until`).
 
-    (Not the live-feed file: the feed reconnects at midnight and stores a snapshot even on closed days.)
+    Two independent sources, because Dhan's quote servers can be down, especially on closed days: the REST quote's
+    last-trade date, then the 1-minute candles (a separate service). The live feed cannot tell: its packets carry no
+    date and it re-sends the last book on every reconnect, even on holidays.
     """
     while True:
-        if broker.quote(sid).last_trade_time[:10] == today.strftime("%d/%m/%Y"):  # e.g. "24/12/2026 20:38:30"
+        try:
+            q = broker.quote(sid)
+            if getattr(q, "source", "dhan") == "dhan" and q.last_trade_time[:10] == today.strftime("%d/%m/%Y"):
+                return True  # e.g. "24/12/2026 20:38:30"
+        except Exception as exc:  # noqa: BLE001  (quote servers down: the candles decide)
+            log("QUOTE_DOWN", why=str(exc)[:300])
+        traded = broker.traded_today(sid, today)
+        if traded:
             return True
         if dt.datetime.now().time() >= until:
-            return False
+            return False if traded is False else None
         time.sleep(30)
+
+
+def closed_or_unknown(phase: str, is_open: bool | None) -> str:
+    if is_open is False:
+        return _done(phase, "NONE", "market closed today (holiday or no trading): nothing to do", notify_it=False)
+    return _done(phase, "NONE", "Dhan market data is down (quotes and candles): no trade this run; positions unchanged")
 
 
 def reconcile(broker, pos: Position | None, today: dt.date) -> Position | None:
@@ -120,8 +136,9 @@ def _morning(broker, pos, contract, sid, today) -> str:
     if signal and signal.get("model_month") != f"{today:%Y-%m}":  # still trades on it; just a reminder
         notify(f"Trading on the {signal.get('model_month')} model: train and push the {today:%Y-%m} model when you can.")
     wait_until(MORNING[0])
-    if not market_open_today(broker, sid, today, until=MORNING[1]):
-        return _done("morning", "NONE", "no trade today: exchange holiday (or no trading)")
+    is_open = market_open_today(broker, sid, today, until=MORNING[1])
+    if not is_open:
+        return closed_or_unknown("morning", is_open)
     pos = reconcile(broker, pos, today)
     save_position(pos)
     action, why = morning_action(pos, today, signal, contract)
@@ -178,8 +195,9 @@ def _afternoon(broker, pos, today) -> str:
     log("DAM15_SIGNAL", dam_today=d0, dam_tomorrow=d1, first_seen=seen)
     sid = pos.security_id if holding_d15 else front["security_id"]
     wait_until(D15_EXIT[0] if holding_d15 else max(D15_EARLIEST, dt.datetime.now().time()))
-    if not market_open_today(broker, sid, today, until=D15_GIVE_UP):
-        return _done("afternoon", "NONE", "no trade today: exchange holiday (or no trading)")
+    is_open = market_open_today(broker, sid, today, until=D15_GIVE_UP)
+    if not is_open:
+        return closed_or_unknown("afternoon", is_open)
     pos = reconcile(broker, pos, today)
     save_position(pos)
     if pos is not None and pos.strategy == "D15" and pos.entry_date < today.isoformat():
@@ -213,8 +231,9 @@ def _evening(broker, pos, sid, today) -> str:
     if sid is None:
         return _done("evening", "NONE", "no position and no OJ signal", notify_it=False)
     wait_until(EVENING[0])
-    if not market_open_today(broker, sid, today, until=EVENING[1]):
-        return _done("evening", "NONE", "no trade today: exchange holiday (or no trading)")
+    is_open = market_open_today(broker, sid, today, until=EVENING[1])
+    if not is_open:
+        return closed_or_unknown("evening", is_open)
     pos = reconcile(broker, pos, today)
     save_position(pos)
     action, why = evening_action(pos, today)

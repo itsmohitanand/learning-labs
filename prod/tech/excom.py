@@ -44,6 +44,10 @@ SCRIP_MASTER_URL = "https://images.dhan.co/api-data/api-scrip-master.csv"
 SCRIP_CACHE_PATH = DATA_DIR / "dhan_elecdmbl_scrips.json"
 AUDIT_LOG_PATH = PROD_REPORTS_DIR / "excom_audit.jsonl"
 KILL_SWITCH_PATH = PROD_REPORTS_DIR / "KILL_SWITCH"
+FEED_BOOK_PATH = DATA_DIR / "mcx" / "live_feed" / "book.json"  # written by live_feed every 2 s
+FEED_HEARTBEAT_MAX_S = 30.0   # the feed process must have written book.json this recently
+QUOTE_RETRY_S = (2.0, 5.0, 10.0)  # REST quote retries (Dhan market data returns 502 / empty bodies in outages)
+REST_DOWN_S = 60.0            # after REST quotes failed, go straight to the feed for this long
 
 SideType = Literal["BUY", "SELL"]
 OrderType = Literal["LIMIT", "MARKET"]
@@ -74,7 +78,8 @@ class LiveQuote:
     prev_close: float
     volume: int
     oi: int
-    last_trade_time: str
+    last_trade_time: str  # "dd/mm/yyyy HH:MM:SS" from Dhan REST; "" from the feed (its packets carry no date)
+    source: str = "dhan"  # "dhan" (REST quote) or "feed" (live websocket book)
 
 
 class ExComError(RuntimeError):
@@ -137,6 +142,33 @@ def delivery_month_contract(trade_date: dt.date) -> dict | None:
     return None
 
 
+def feed_quote(security_id: str, trading_symbol: str = "") -> tuple[LiveQuote | None, str]:
+    """Top of book from the live websocket feed (book.json), or (None, why not).
+
+    Valid only if the feed process is alive (heartbeat < FEED_HEARTBEAT_MAX_S old), its socket is connected, and the
+    book arrived on that connection. How old the last packet is does not matter: a quiet market sends nothing,
+    and the connection's opening snapshot stays current until something changes.
+    """
+    try:
+        rec = json.loads(FEED_BOOK_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return None, f"no book file ({type(exc).__name__})"
+    age = (dt.datetime.now() - dt.datetime.fromisoformat(rec["updated"])).total_seconds()
+    if age > FEED_HEARTBEAT_MAX_S:
+        return None, f"feed heartbeat {age:.0f}s old (feed process down?)"
+    if not rec.get("connected_since"):
+        return None, f"feed disconnected ({rec.get('last_error')})"
+    b = (rec.get("book") or {}).get(str(security_id))
+    if not b or b["recv_ts"] < rec["connected_since"]:
+        return None, "no book for this contract on the current connection"
+    bid, ask = float(b["bid"]), float(b["ask"])
+    if not (bid > 0 and ask >= bid):
+        return None, f"one-sided feed book (bid {bid}, ask {ask})"
+    return LiveQuote(security_id=str(security_id), trading_symbol=trading_symbol, ltp=float(b.get("ltp") or 0),
+                     bid=bid, ask=ask, spread=ask - bid, mid=0.5 * (bid + ask), prev_close=float(b.get("prev_close") or 0),
+                     volume=int(b.get("volume") or 0), oi=0, last_trade_time="", source="feed"), "ok"
+
+
 class DhanExCom:
     """Fail-closed Exchange Communication wrapper for DhanHQ MCX ELECDMBL."""
 
@@ -160,6 +192,8 @@ class DhanExCom:
         self._client = dhanhq(DhanContext(client_id, access_token))
         self._scrips = load_elecdmbl_scrips()
         self._last_quote_ts: float = 0.0
+        self._rest_down_until: float = 0.0
+        self.last_quote_error: str | None = None
 
     def _audit(self, event: str, payload: dict) -> None:
         self.audit_path.parent.mkdir(parents=True, exist_ok=True)
@@ -187,17 +221,43 @@ class DhanExCom:
             raise ExComError(f"Contract {meta['trading_symbol']} expired on {exp_date}.")
         return meta
 
-    def get_quote(self, security_id: str) -> LiveQuote:
-        """Fetch live L1 Bid/Ask/LTP quote for an active ELECDMBL contract."""
+    def get_quote(self, security_id: str, retry: bool = True) -> LiveQuote:
+        """Live L1 Bid/Ask/LTP for an active ELECDMBL contract.
+
+        Dhan's REST quote first (retried: its market-data servers sometimes answer 502 or an empty body); if that
+        keeps failing, the live websocket book (see feed_quote). Raises ExComError only when neither has a quote.
+        """
         meta = self._validate_security(security_id)
-        wait_s = 1.1 - (time.monotonic() - self._last_quote_ts)
+        rest_err = "skipped: REST quotes failed in the last minute"
+        if time.monotonic() >= self._rest_down_until:
+            for wait in (0.0, *(QUOTE_RETRY_S if retry else ())):
+                time.sleep(wait)
+                try:
+                    q = self._rest_quote(security_id, meta)
+                    self.last_quote_error = None
+                    return q
+                except ExComError as exc:
+                    rest_err = str(exc)
+            self._rest_down_until = time.monotonic() + REST_DOWN_S
+        q, feed_err = feed_quote(security_id, meta["trading_symbol"])
+        self.last_quote_error = f"REST: {rest_err[:160]}" + ("" if q else f"; feed: {feed_err}")
+        if q is None:
+            raise ExComError(f"No quote for {meta['trading_symbol']}: Dhan REST {rest_err[:200]}; live feed {feed_err}")
+        self._audit("QUOTE_FROM_FEED", {"security_id": str(security_id), "bid": q.bid, "ask": q.ask, "rest_error": rest_err[:200]})
+        return q
+
+    def _rest_quote(self, security_id: str, meta: dict) -> LiveQuote:
+        wait_s = 1.1 - (time.monotonic() - self._last_quote_ts)  # Dhan allows ~1 quote request per second
         if wait_s > 0:
             time.sleep(wait_s)
         self._last_quote_ts = time.monotonic()
-        resp = self._client.quote_data(securities={self.EXCHANGE_SEGMENT: [int(security_id)]})
-        if resp.get("status") != "success":
+        try:
+            resp = self._client.quote_data(securities={self.EXCHANGE_SEGMENT: [int(security_id)]})
+            q = resp["data"]["data"][self.EXCHANGE_SEGMENT][str(security_id)] if resp.get("status") == "success" else None
+        except Exception as exc:  # noqa: BLE001  (network errors, malformed payloads)
+            raise ExComError(f"Dhan quote_data error: {type(exc).__name__}: {exc}") from exc
+        if not q:
             raise ExComError(f"Dhan quote_data failed: {resp}")
-        q = resp["data"]["data"][self.EXCHANGE_SEGMENT][str(security_id)]
         buys = q.get("depth", {}).get("buy") or []
         sells = q.get("depth", {}).get("sell") or []
         bid = float(buys[0]["price"]) if buys else 0.0
@@ -215,6 +275,43 @@ class DhanExCom:
             oi=int(q.get("oi", 0)),
             last_trade_time=str(q.get("last_trade_time", "")),
         )
+
+    def last_traded(self, security_id: str, days_back: int = 10) -> tuple[float, str] | None:
+        """(last 1-minute candle close, its IST time) over the past `days_back` days: a price for closed days and
+        quote outages. Not for orders (no bid/ask)."""
+        today = dt.date.today()
+        try:
+            r = self._client.intraday_minute_data(str(security_id), self.EXCHANGE_SEGMENT, "FUTCOM",
+                                                  (today - dt.timedelta(days=days_back)).isoformat(),
+                                                  (today + dt.timedelta(days=1)).isoformat(), 1)
+        except Exception:  # noqa: BLE001
+            return None
+        d = r.get("data") if isinstance(r, dict) else None
+        if not isinstance(d, dict) or not d.get("timestamp"):
+            return None
+        pairs = [(t, c) for t, c in zip(d["timestamp"], d["close"]) if c and float(c) > 0]
+        if not pairs:
+            return None
+        t, c = pairs[-1]
+        ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+        return float(c), dt.datetime.fromtimestamp(float(t), ist).strftime("%d/%m/%Y %H:%M")
+
+    def traded_today(self, security_id: str, day: dt.date) -> bool | None:
+        """Did the contract trade on `day`? From Dhan's 1-minute candles (a separate service from quotes).
+        None when that API fails too (unknown)."""
+        try:
+            r = self._client.intraday_minute_data(str(security_id), self.EXCHANGE_SEGMENT, "FUTCOM",
+                                                  day.isoformat(), (day + dt.timedelta(days=1)).isoformat(), 1)
+        except Exception:  # noqa: BLE001
+            return None
+        d = r.get("data") if isinstance(r, dict) else None
+        if not isinstance(r, dict) or r.get("status") != "success":
+            return None
+        ts = (d or {}).get("timestamp") if isinstance(d, dict) else None
+        if not ts:
+            return False
+        ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+        return any(dt.datetime.fromtimestamp(float(t), ist).date() == day for t in ts)
 
     def get_positions(self) -> list[dict]:
         """Return active MCX ELECDMBL positions."""

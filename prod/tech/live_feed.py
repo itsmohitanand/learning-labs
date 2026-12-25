@@ -15,7 +15,7 @@ import polars as pl
 from dhanhq import DhanContext, MarketFeed
 
 from prod.tech.config import DATA_DIR
-from prod.tech.excom import _load_dotenv, load_elecdmbl_scrips
+from prod.tech.excom import FEED_BOOK_PATH, _load_dotenv, load_elecdmbl_scrips
 
 
 def compact_and_upload(jsonl_path: Path, out_dir: Path, bucket: str, gcs_prefix: str) -> dict[str, int]:
@@ -37,6 +37,7 @@ def compact_and_upload(jsonl_path: Path, out_dir: Path, bucket: str, gcs_prefix:
     return counts
 
 
+BOOK_WRITE_SEC = 2.0       # how often the latest book + heartbeat is written for the traders' quote fallback
 STALL_SEC = 120.0          # no packet for this long during market hours -> force reconnect
 CLOSE_TIMEOUT_SEC = 3.0    # never block on a dead socket's close handshake
 DAY_END = dt.time(23, 59, 30)  # after the latest close (23:55 IST in US-DST months, else 23:30); never past midnight: files are per date
@@ -46,6 +47,21 @@ def market_open(now: dt.datetime) -> bool:
     """MCX ELECDMBL session: Mon-Fri 09:00 IST to 23:30 IST (23:55 in US-DST months; the later close is used so the
     stall check also covers those months). The process runs with TZ=Asia/Kolkata."""
     return now.weekday() < 5 and dt.time(9, 0) <= now.time() < dt.time(23, 55)
+
+
+def write_book(book: dict[str, dict], connected_since: str | None, last_error: str | None) -> None:
+    """Latest top of book per contract + a heartbeat, atomically (read by excom.feed_quote).
+
+    A connected socket sends packets only when the book changes, so on a quiet market the last packet can be
+    old and still current: what makes it trustworthy is that it came on the *current* connection (each connect
+    starts with a full snapshot) and that this heartbeat is fresh. A dropped socket sets connected_since None.
+    """
+    rec = {"updated": dt.datetime.now().isoformat(timespec="seconds"), "connected_since": connected_since,
+           "last_error": last_error, "book": book}
+    FEED_BOOK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = FEED_BOOK_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(rec), encoding="utf-8")
+    tmp.replace(FEED_BOOK_PATH)
 
 
 def close_quietly(feed: MarketFeed) -> None:
@@ -92,6 +108,16 @@ def run_live_feed(
     last_sync = time.monotonic()
     t_start = time.monotonic()
     stop_requested = False
+    book: dict[str, dict] = {}
+    conn = {"since": None, "error": None, "written": 0.0}
+
+    def heartbeat(force: bool = False) -> None:
+        if force or time.monotonic() - conn["written"] >= BOOK_WRITE_SEC:
+            try:
+                write_book(book, conn["since"], conn["error"])
+            except OSError as exc:
+                print(f"book write failed: {exc}", flush=True)
+            conn["written"] = time.monotonic()
 
     def _on_sigterm(_signum: int, _frame: object) -> None:
         nonlocal stop_requested
@@ -123,8 +149,14 @@ def run_live_feed(
         sid = str(row.get("security_id", ""))
         if sid in scrips:
             row["trading_symbol"] = scrips[sid]["trading_symbol"]
+        lv = (row.get("depth") or [{}])[0]
+        if lv and conn["since"]:
+            book[sid] = {"bid": float(lv.get("bid_price") or 0), "ask": float(lv.get("ask_price") or 0),
+                         "ltp": float(row.get("LTP") or 0), "ltt": row.get("LTT"), "volume": row.get("volume"),
+                         "prev_close": float(row.get("close") or 0), "recv_ts": row["recv_ts"]}
         buf.append(json.dumps(row))
         flush()
+        heartbeat()
 
     backoff = 5.0
     while not stop_requested and dt.datetime.now().time() < DAY_END:
@@ -137,6 +169,9 @@ def run_live_feed(
             feed = MarketFeed(ctx, instruments, version="v2")
             feed.run_forever()
             print(f"[{dt.datetime.now().isoformat(timespec='seconds')}] Feed connected", flush=True)
+            book.clear()  # only books from this connection count (it starts with a full snapshot)
+            conn.update(since=dt.datetime.now().isoformat(timespec="seconds"), error=None)
+            heartbeat(force=True)
             backoff = 5.0
             last_msg = time.monotonic()
             while not stop_requested and dt.datetime.now().time() < DAY_END:
@@ -146,6 +181,7 @@ def run_live_feed(
                     msg = feed.loop.run_until_complete(asyncio.wait_for(feed.get_instrument_data(), timeout=2.0))
                 except asyncio.TimeoutError:
                     flush()
+                    heartbeat()
                     if market_open(dt.datetime.now()) and time.monotonic() - last_msg > STALL_SEC:
                         raise RuntimeError(f"no packets for {STALL_SEC:.0f}s during market hours (stalled socket)")
                     continue
@@ -156,6 +192,8 @@ def run_live_feed(
             break
         except Exception as exc:
             print(f"[{dt.datetime.now().isoformat(timespec='seconds')}] Feed disconnected ({exc}); reconnecting in {backoff:.0f}s...", flush=True)
+            conn.update(since=None, error=str(exc)[:200])
+            heartbeat(force=True)
             if feed is not None:
                 close_quietly(feed)
                 feed = None
@@ -167,6 +205,8 @@ def run_live_feed(
                 close_quietly(feed)
 
     flush(force=True)
+    conn.update(since=None, error="feed stopped for the day")
+    heartbeat(force=True)
     # Day rollover: wait for midnight, then exit once so systemd starts a fresh process for the new day's files
     # (exiting at DAY_END made Restart=always respawn it every 10 s until 00:00).
     if not stop_requested and max_seconds <= 0:
