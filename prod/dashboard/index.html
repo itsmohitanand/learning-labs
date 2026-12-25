@@ -397,9 +397,9 @@
               <template v-if="d15 && d15.dam_tomorrow != null">
                 DAM tomorrow ₹{{ fmt(d15.dam_tomorrow) }} vs today ₹{{ fmt(d15.dam_today) }}
                 = <span class="nw" :class="d15.dam_tomorrow - d15.dam_today >= 0 ? 'pos' : 'neg'"><strong>{{ sign(d15.dam_tomorrow - d15.dam_today) }}₹{{ fmt(Math.abs(d15.dam_tomorrow - d15.dam_today)) }}</strong></span>
-                <span class="muted">(needs ±₹500 · seen {{ d15.first_seen }} on {{ (d15.ts || '').slice(0, 10) }})</span>
+                <span class="muted">(needs ±₹500 by 16:00 · {{ d15.first_seen ? 'seen ' + d15.first_seen : 'checked ' + (d15.checked_at || '') }} on {{ (d15.ts || '').slice(0, 10) }})</span>
               </template>
-              <span v-else-if="d15 && d15.ts" class="neg">tomorrow's DAM not published by 18:00 ({{ (d15.ts || '').slice(0, 10) }})</span>
+              <span v-else-if="d15 && d15.ts" :class="(d15.checked_at || '') >= '18:00' ? 'neg' : 'muted'">tomorrow's DAM not out yet at {{ d15.checked_at || (d15.ts || '').slice(11, 16) }} ({{ (d15.ts || '').slice(0, 10) }}; checked again at 18:00)</span>
               <span v-else class="muted">Pending (15:25 IST)</span>
               <div v-if="d15?.action" class="sub">{{ d15.action }} — {{ d15.why }}</div>
             </td>

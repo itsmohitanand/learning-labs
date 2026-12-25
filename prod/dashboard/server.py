@@ -507,7 +507,7 @@ class StateProvider:
                     if d15 is None:
                         d15 = {}
                     if e["event"] == "DAM15_SIGNAL" and "dam_today" not in d15:
-                        d15.update({k: e.get(k) for k in ("ts", "dam_today", "dam_tomorrow", "first_seen")})
+                        d15.update({k: e.get(k) for k in ("ts", "dam_today", "dam_tomorrow", "first_seen", "checked_at")})
                     elif e["event"].startswith("AFTERNOON_") and "action" not in d15:
                         d15.update(action=e.get("action"), why=e.get("why"))
                     if "dam_today" in d15 and "action" in d15:

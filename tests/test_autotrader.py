@@ -239,7 +239,44 @@ def test_quote_falls_back_to_feed() -> None:
         assert "feed disconnected" in str(exc)
 
 
+def test_afternoon_schedule() -> None:
+    """DAM15 trades only on a DAM that is out by 16:00; 18:00 re-fetches for the record only."""
+    from prod.tech.autotrade import daily
+
+    logs, entered = [], []
+    saved = {k: getattr(daily, k) for k in ("wait_until", "wait_for_dam", "fetch_dam", "front_contract", "market_open_today",
+                                            "reconcile", "_enter", "log", "notify")}
+    daily.wait_until = lambda t: logs.append(("WAIT", t.strftime("%H:%M")))
+    daily.front_contract = lambda today: CONTRACT
+    daily.market_open_today = lambda *a, **k: True
+    daily.reconcile = lambda broker, pos, today: pos
+    daily._enter = lambda broker, action, *a: entered.append(action) or action
+    daily.log = lambda ev, **k: logs.append((ev, k.get("dam_tomorrow"), k.get("note")))
+    daily.notify = lambda msg: None
+    try:
+        def run(pos, by_1559, at_1800):
+            logs.clear(), entered.clear()
+            daily.wait_for_dam = lambda today, until, every=60: (6000.0, by_1559, "15:56" if by_1559 else None)
+            daily.fetch_dam = lambda today: (6000.0, at_1800)
+            return daily._afternoon(None, pos, D)
+
+        out = run(None, 5400.0, 5400.0)  # out by 16:00, -600: sell at 16:00
+        waits = [e[1] for e in logs if e[0] == "WAIT"]
+        assert entered == ["ENTER_SELL"] and waits[0] == "15:55" and waits[1] >= "16:00", (out, logs)
+        assert logs[-1] == ("DAM15_SIGNAL", 5400.0, "18:00 check, record only"), logs
+        out = run(None, None, 5400.0)  # published after 16:00: no trade, but 18:00 records it
+        assert entered == [] and "not out by 16:00" in out and logs[-1][1] == 5400.0, (out, logs)
+        out = run(pos(), 5400.0, 5400.0)  # MorningPulse holds the lot: numbers recorded, no trade
+        assert entered == [] and "holding a MP position" in out
+        assert [e for e in logs if e[0] == "DAM15_SIGNAL"] == [("DAM15_SIGNAL", 5400.0, None),
+                                                                ("DAM15_SIGNAL", 5400.0, "18:00 check, record only")]
+    finally:
+        for k, v in saved.items():
+            setattr(daily, k, v)
+
+
 if __name__ == "__main__":
+    test_afternoon_schedule()
     test_market_open_with_quote_outage()
     test_feed_quote()
     test_quote_falls_back_to_feed()

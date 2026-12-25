@@ -1,8 +1,8 @@
 """Pre-trade checks and the three daily runs.
 
 Morning (09:28 IST): exit last night's OJ lot or a DAM15 lot (or keep it as a MorningPulse trade), then MorningPulse.
-Afternoon (15:25 IST): only if flat or holding DAM15 — fetch tomorrow's IEX DAM; exit yesterday's DAM15 lot at 15:30 (or hold it if today's DAM15
-  is on the same side); enter DAM15 at D15_EARLIEST (16:00) or as soon as the DAM is out, whichever is later.
+Afternoon (15:25 IST): exit yesterday's DAM15 lot at 15:30 (or hold it if today's DAM15 is on the same side); if flat, fetch
+  tomorrow's IEX DAM from 15:55 and trade only if it is out by 16:00 (entry at 16:00); at 18:00 fetch it once more for the record.
 Evening (23:00 IST): MorningPulse scheduled exit, then an OvernightJump entry at ~23:20 if flat.
 """
 
@@ -29,12 +29,13 @@ OJ_EXIT_BY = dt.time(9, 40)                  # last night's OJ lot is out by the
 EVENING = (dt.time(23, 0), dt.time(23, 17))  # MorningPulse exit
 OJ_SIGNAL_BY = dt.time(23, 10)               # an exit due tonight waits this long for OJ (same side: no orders at all)
 OJ_ENTRY = (dt.time(23, 15), dt.time(23, 27))
-# DAM15. To trade as soon as IEX publishes, move D15_EARLIEST earlier (e.g. 13:00): the entry is at
-# max(D15_EARLIEST, when tomorrow's DAM is first seen). The backtest used 16:00 (and 15:00-20:00 all worked).
-D15_EARLIEST = dt.time(16, 0)
-D15_ENTRY_MINUTES = 15                         # order window after the entry time
+# DAM15 (backtest: 16:00 entry; 15:00-20:00 all worked). IEX usually publishes tomorrow's DAM ~13:00-15:00, later on holidays.
 D15_EXIT = (dt.time(15, 30), dt.time(15, 45))  # yesterday's DAM15 lot
-D15_GIVE_UP = dt.time(18, 0)                   # no DAM for tomorrow by then: no trade today
+D15_FETCH_AT = dt.time(15, 55)                 # first IEX fetch for today's signal (retried every minute)
+D15_DATA_BY = dt.time(16, 0)                   # tomorrow's DAM must be out by then to trade today
+D15_ENTRY = dt.time(16, 0)
+D15_ENTRY_MINUTES = 15                         # order window after the entry time
+D15_RECHECK = dt.time(18, 0)                   # one more fetch, only to record tomorrow's DAM (dashboard)
 
 
 def preflight(broker) -> None:
@@ -173,50 +174,65 @@ def fetch_dam(today: dt.date) -> tuple[float | None, float | None]:
     return mcp.get(today), mcp.get(today + dt.timedelta(days=1))
 
 
-def wait_for_dam(today: dt.date, until: dt.time) -> tuple[float | None, float | None, str | None]:
-    """Poll IEX every 2 minutes until tomorrow's DAM is out -> (dam_today, dam_tomorrow, first-seen time)."""
+def wait_for_dam(today: dt.date, until: dt.time, every: float = 60.0) -> tuple[float | None, float | None, str | None]:
+    """Poll IEX every `every` s until tomorrow's DAM is out or `until` -> (dam_today, dam_tomorrow, first-seen time)."""
     while True:
         d0, d1 = fetch_dam(today)
         if d0 is not None and d1 is not None:
             return d0, d1, dt.datetime.now().strftime("%H:%M")
         if dt.datetime.now().time() >= until:
             return d0, None, None
-        time.sleep(120)
+        time.sleep(every)
+
+
+def _log_dam(d0, d1, seen, **extra) -> None:
+    log("DAM15_SIGNAL", dam_today=d0, dam_tomorrow=d1, first_seen=seen, checked_at=dt.datetime.now().strftime("%H:%M"), **extra)
 
 
 def _afternoon(broker, pos, today) -> str:
-    holding_d15 = pos is not None and pos.strategy == "D15" and pos.entry_date < today.isoformat()
-    if pos is not None and not holding_d15:  # no trade; still record today's numbers once (dashboard)
-        d0, d1 = fetch_dam(today)
-        log("DAM15_SIGNAL", dam_today=d0, dam_tomorrow=d1, first_seen=dt.datetime.now().strftime("%H:%M") if d1 else None)
-        return _done("afternoon", "NONE", f"holding a {pos.strategy} position: no DAM15 today", notify_it=False)
+    res = _afternoon_trade(broker, pos, today)
+    wait_until(D15_RECHECK)  # record tomorrow's DAM even if it came after 16:00 (no trading on it)
+    d0, d1 = fetch_dam(today)
+    _log_dam(d0, d1, None, note=f"{D15_RECHECK:%H:%M} check, record only")
+    return res
+
+
+def _afternoon_trade(broker, pos, today) -> str:
     front = front_contract(today)
-    d0, d1, seen = wait_for_dam(today, until=D15_EXIT[0] if holding_d15 else D15_GIVE_UP)
-    log("DAM15_SIGNAL", dam_today=d0, dam_tomorrow=d1, first_seen=seen)
-    sid = pos.security_id if holding_d15 else front["security_id"]
-    wait_until(D15_EXIT[0] if holding_d15 else max(D15_EARLIEST, dt.datetime.now().time()))
-    is_open = market_open_today(broker, sid, today, until=D15_GIVE_UP)
+    if pos is not None and pos.strategy == "D15" and pos.entry_date < today.isoformat():  # yesterday's DAM15 lot
+        d0, d1, seen = wait_for_dam(today, until=D15_EXIT[0])
+        _log_dam(d0, d1, seen)
+        wait_until(D15_EXIT[0])
+        is_open = market_open_today(broker, pos.security_id, today, until=D15_EXIT[1])
+        if not is_open:
+            return closed_or_unknown("afternoon", is_open)
+        pos = reconcile(broker, pos, today)
+        save_position(pos)
+        if pos is not None:
+            action, why = dam15_action(pos, today, d0, d1, front)
+            if action == "EXTEND":
+                pos.entry_date = today.isoformat()
+                save_position(pos)
+                return _done("afternoon", "D15 EXTEND", why)
+            if not _exit(broker, pos, "DX", D15_EXIT[1], "afternoon", why):
+                return "afternoon: DAM15 exit not filled"
+            pos = None
+    wait_until(D15_FETCH_AT)
+    d0, d1, seen = wait_for_dam(today, until=D15_DATA_BY)
+    _log_dam(d0, d1, seen)
+    if pos is not None:  # the lot belongs to another strategy: no trade, the numbers are recorded
+        return _done("afternoon", "NONE", f"holding a {pos.strategy} position: no DAM15 today", notify_it=False)
+    if d1 is None:
+        return _done("afternoon", "NONE", f"tomorrow's DAM not out by {D15_DATA_BY:%H:%M}: no DAM15 today", notify_it=False)
+    action, why = dam15_action(None, today, d0, d1, front)
+    if not action.startswith("ENTER"):
+        return _done("afternoon", "NONE", why)
+    start = max(D15_ENTRY, dt.datetime.now().time())  # 16:00 (a DAM seen right at 16:00 enters a moment later)
+    wait_until(start)
+    is_open = market_open_today(broker, front["security_id"], today, until=dt.time(16, 5))
     if not is_open:
         return closed_or_unknown("afternoon", is_open)
-    pos = reconcile(broker, pos, today)
-    save_position(pos)
-    if pos is not None and pos.strategy == "D15" and pos.entry_date < today.isoformat():
-        action, why = dam15_action(pos, today, d0, d1, front)
-        if action == "EXTEND":
-            pos.entry_date = today.isoformat()
-            save_position(pos)
-            return _done("afternoon", "D15 EXTEND", why)
-        if not _exit(broker, pos, "DX", D15_EXIT[1], "afternoon", why):
-            return "afternoon: DAM15 exit not filled"
-        pos = None
-        if d1 is None:  # the exit came first; keep waiting for today's DAM
-            d0, d1, seen = wait_for_dam(today, until=D15_GIVE_UP)
-            log("DAM15_SIGNAL", dam_today=d0, dam_tomorrow=d1, first_seen=seen)
-    action, why = dam15_action(pos, today, d0, d1, front)
-    if not action.startswith("ENTER"):
-        return _done("afternoon", "NONE", why, notify_it=d1 is not None)
-    start = max(D15_EARLIEST, dt.datetime.now().time())
-    wait_until(start)
+    reconcile(broker, None, today)  # must be flat at the broker too
     deadline = (dt.datetime.combine(today, start) + dt.timedelta(minutes=D15_ENTRY_MINUTES)).time()
     return _enter(broker, action, front, "DE", deadline, "D15", "afternoon", why + (f"; DAM seen {seen}" if seen else ""))
 

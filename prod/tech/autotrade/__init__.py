@@ -1,6 +1,6 @@
 """Auto-trader (package): turns the MorningPulse, DAM15 and OvernightJump signals into Dhan orders. One lot, one position at a time.
 
-DAM15: when flat at 16:00, fetch tomorrow's IEX DAM; if |DAM(tomorrow) - DAM(today)| >= ₹500, enter that way on the
+DAM15: when flat, fetch tomorrow's IEX DAM at 15:55 (must be out by 16:00); if |DAM(tomorrow) - DAM(today)| >= ₹500, enter that way on the
 front contract and exit at the next trading day's 15:30 (hold one more day if that day's DAM15 is on the same side).
 If MorningPulse fires in between, the lot goes to MorningPulse (kept if same side and contract, else exited at 09:30).
 

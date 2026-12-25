@@ -78,9 +78,10 @@ bash prod/deploy/push_model.sh
 - Auto-trader (`prod/tech/autotrade/`), real orders, ONE lot, one position at a time:
   - 09:28 MorningPulse first (enter / extend / early exit). An OJ or DAM15 lot is kept as MP's trade if MP fires the same
     side and contract, else exited by 09:40.
-  - 15:25 DAM15: only if flat (or holding its own lot): fetch tomorrow's IEX DAM; |DAM(t+1) - DAM(t)| >= ₹500 -> enter
-    that way at 16:00 (front contract), exit 15:30 next trading day (held another day if that day's signal agrees).
-    The DAM numbers are logged every day for the dashboard. Entry time: `D15_EARLIEST` in `daily.py`.
+  - DAM15 (job starts 15:25): yesterday's DAM15 lot exits at 15:30 (held another day if today's signal agrees). If flat,
+    tomorrow's IEX DAM is fetched from 15:55; only if it is out by 16:00 and |DAM(t+1) - DAM(t)| >= ₹500 -> enter that way
+    at 16:00 (front contract). A fetch at 18:00 records tomorrow's DAM for the dashboard either way (no trading on it).
+    Times: `D15_*` in `daily.py`.
   - 23:00 MorningPulse exit; if OJ fires the same side and contract the lot is handed to OJ (no orders). Flat -> OJ
     enters ~23:20 if |forecast| >= ₹15, exits 09:30.
   - Stop: `touch data/prod_runs/KILL_SWITCH`. Weekday holidays: signals still computed, no orders.

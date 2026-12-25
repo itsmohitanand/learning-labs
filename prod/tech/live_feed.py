@@ -198,7 +198,10 @@ def run_live_feed(
                 close_quietly(feed)
                 feed = None
             flush(force=True)
-            time.sleep(backoff)
+            wake = time.monotonic() + backoff
+            while time.monotonic() < wake and not stop_requested:  # keep the heartbeat fresh while waiting
+                time.sleep(min(BOOK_WRITE_SEC, max(0.0, wake - time.monotonic())))
+                heartbeat()
             backoff = min(backoff * 2.0, 60.0)
         finally:
             if feed is not None:
