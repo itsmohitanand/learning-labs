@@ -70,7 +70,8 @@
         <div class="val" :class="state.position.side === 'SHORT' ? 'neg' : (state.position.side === 'LONG' ? 'pos' : 'muted')">
           {{ state.position.side }} {{ state.position.lots }} Lot
         </div>
-        <div class="sub">Entry: ₹{{ fmt(state.position.entry_px) }} · Mark: ₹{{ fmt(state.position.mark_px) }}</div>
+        <div class="sub">Entry: ₹{{ fmt(state.position.entry_px) }} · Mark: ₹{{ fmt(state.position.mark_px) }}
+          <span v-if="state.position.is_open && !state.position.mark_live" class="pill warn">NOT LIVE · last trade</span></div>
       </div>
 
       <div class="card">
@@ -82,13 +83,18 @@
       </div>
 
       <div class="card">
-        <div class="label">Live Quote (MCX)</div>
-        <div class="val">₹{{ fmt(state.quote?.ltp) }}</div>
-        <div class="sub">Bid ₹{{ fmt(state.quote?.bid) }} / Ask ₹{{ fmt(state.quote?.ask) }} (Spd ₹{{ fmt(state.quote?.spread) }}) · OI {{ state.quote?.oi }} · Vol {{ state.quote?.volume }}</div>
-        <div v-if="state.quote?.source === 'feed'" class="sub">from the live feed (Dhan quote API down)</div>
-        <div v-if="state.quote_note" class="sub" :class="state.quote_note.market === 'closed' ? '' : 'warn'">
-          {{ state.quote_note.market === 'closed' ? 'Market closed today' : 'No live quote (' + state.quote_note.market + ' market)' }}
-          · last trade ₹{{ fmt(state.quote_note.last_px) }} at {{ state.quote_note.last_at || '?' }}</div>
+        <template v-if="state.quote?.ltp || state.quote?.bid">
+          <div class="label">Live Quote (MCX){{ state.quote?.source === 'feed' ? ' · from the live feed' : '' }}</div>
+          <div class="val">₹{{ fmt(state.quote?.ltp) }}</div>
+          <div class="sub">Bid ₹{{ fmt(state.quote?.bid) }} / Ask ₹{{ fmt(state.quote?.ask) }} (Spd ₹{{ fmt(state.quote?.spread) }}) · OI {{ state.quote?.oi }} · Vol {{ state.quote?.volume }}</div>
+        </template>
+        <template v-else>
+          <div class="label">Last trade (MCX) <span class="pill warn">NOT A LIVE QUOTE</span></div>
+          <div class="val muted">₹{{ fmt(state.quote_note?.last_px) }}</div>
+          <div class="sub" :class="state.quote_note?.market === 'closed' ? '' : 'warn'">
+            {{ state.quote_note?.market === 'closed' ? 'Market closed today' : 'Dhan quotes unavailable (market ' + (state.quote_note?.market || 'unknown') + ')' }}
+            · last traded at {{ state.quote_note?.last_at || '?' }} · no bid/ask</div>
+        </template>
       </div>
 
       <div class="card">

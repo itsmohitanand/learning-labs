@@ -310,6 +310,7 @@ class StateProvider:
                 "product": active.get("productType") if active else "MARGIN",
                 "entry_px": entry_px,
                 "mark_px": round(mark_px, 2) if mark_px else None,
+                "mark_live": bool(q.get("mid") or q.get("ltp")),  # False: marked at the last trade (no live quote)
                 "gross_rs": round(gross_rs, 1),
                 "est_fee_rs": round(est_fee_rs, 1),
                 "net_rs": round(net_rs, 1),
