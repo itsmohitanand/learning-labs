@@ -20,7 +20,6 @@ import io
 import zipfile
 from pathlib import Path
 
-import numpy as np
 import polars as pl
 
 from prod.tech.config import DATA_DIR, IEX_DIR, TICK_DIR
