@@ -140,7 +140,21 @@ def run_daily_cycle(
         "dist_hist": dist_hist,
     }
 
+    # SHADOW ONLY (never traded, never read by the auto-trader): Mon/Tue EW-anchor overlay. Must never break the signal.
+    try:
+        from prod.quant.execution_strategy.mp_ew_shadow import ew_anchor_shadow
+        report["shadow_ew_anchor"] = ew_anchor_shadow(trade_date, iex["dam_daily"], mu, sd, quantiles, int(signal.side))
+    except Exception as exc:  # noqa: BLE001
+        report["shadow_ew_anchor"] = {"status": "ERROR", "error": str(exc)[:300]}
+
     PROD_REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        with (PROD_REPORTS_DIR / "shadow_log.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"ts": dt.datetime.now().isoformat(timespec="seconds"), "trade_date": trade_date.isoformat(),
+                                 "mp_mu_rs_mwh": report["mu_rs_mwh"], "mp_p_win": report["p_win"], "mp_score": report["joint_score"],
+                                 **report["shadow_ew_anchor"]}) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
     out = PROD_REPORTS_DIR / f"signal_{trade_date.isoformat()}.json"
     out.write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
