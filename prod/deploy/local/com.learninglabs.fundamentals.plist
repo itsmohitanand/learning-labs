@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Daily fundamentals download on the Mac (IST clock). launchd runs a missed time once on wake.
+     Install: cp prod/deploy/local/com.learninglabs.fundamentals.plist ~/Library/LaunchAgents/ &&
+              launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.learninglabs.fundamentals.plist -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.learninglabs.fundamentals</string>
+  <key>ProgramArguments</key>
+  <array><string>/Users/mohitanand/Documents/repo/learning-labs/prod/jobs/local/fetch_fundamentals_daily.sh</string></array>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>15</integer></dict>
+    <dict><key>Hour</key><integer>19</integer><key>Minute</key><integer>30</integer></dict>
+  </array>
+  <key>StandardOutPath</key><string>/Users/mohitanand/Documents/repo/learning-labs/data/logs/fundamentals_launchd.log</string>
+  <key>StandardErrorPath</key><string>/Users/mohitanand/Documents/repo/learning-labs/data/logs/fundamentals_launchd.log</string>
+</dict>
+</plist>

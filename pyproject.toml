@@ -14,4 +14,5 @@ dependencies = [
     "xlrd>=2.0.2",
     "dhanhq>=2.3.0",
     "fastexcel>=0.22.0",
+    "pypdfium2>=5.16.0",
 ]
