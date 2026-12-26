@@ -71,6 +71,23 @@
       <div class="label neg">Needs attention</div>
       <div v-for="a in alerts" :key="a" class="neg">⚠ {{ a }}</div>
     </div>
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:baseline; gap:12px; flex-wrap:wrap;">
+        <div class="label">Daily decisions &amp; rules (IST, Mon–Fri; one lot, one position at a time)</div>
+        <span class="pill" :class="nextDecision ? 'pos' : 'muted'">Next: {{ nextDecision ? nextDecision.t + ' · ' + nextDecision.who + ' — ' + nextDecision.what : 'none today' }}</span>
+      </div>
+      <table>
+        <thead><tr><th>Time</th><th>Strategy</th><th>Decision</th><th>Rule</th></tr></thead>
+        <tbody>
+          <tr v-for="r in schedule" :key="r.t + r.who" :style="nextDecision && nextDecision.t === r.t && nextDecision.who === r.who ? 'background: var(--grid)' : ''">
+            <td class="nw"><strong>{{ r.t }}</strong></td><td class="nw">{{ r.who }}</td><td>{{ r.what }}</td><td class="muted">{{ r.rule }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="sub">Priority: MorningPulse, then DAM15 when flat, then OvernightJump when flat. Handovers (same side, same contract) place no orders.
+        Expiry day: an open lot cash-settles at the DDR. Closed days: every job checks MCX and does nothing. KILL_SWITCH in data/prod_runs stops all orders.
+        Shadow (log only, never traded): MorningPulse Mon/Tue weekend anchor. WeekGap: paper only.</div>
+    </div>
     <div class="grid" v-if="state.position">
       <div class="card">
         <div class="label">Position ({{ state.position.product }})</div>
@@ -581,6 +598,18 @@ createApp({
       pnlZoom: null,
       pnlPreset: 'mtd',
       pnlDrag: null,
+      schedule: [
+        { t: '07:50', who: 'Data', what: 'IEX + weather refresh', rule: 'Also 14:05, 15:10, 15:55, 23:45. Night RTM is in.' },
+        { t: '09:10', who: 'MorningPulse', what: 'Signal (retries 09:20, 09:30, 09:40)', rule: 'Forecast ΔDAM = DAM(t+1) − DAM(t); needs RTM through 10:00 and live weather, else no signal.' },
+        { t: '09:30', who: 'OvernightJump', what: 'Exit last night\'s lot (by 09:40)', rule: 'Unless MorningPulse fires the same side: convert to MorningPulse, no orders.' },
+        { t: '09:30', who: 'DAM15', what: 'Free the lot if MorningPulse fires', rule: 'MorningPulse same side: convert. Opposite side: exit DAM15 now. No signal: DAM15 keeps it to 15:30.' },
+        { t: '09:30', who: 'MorningPulse', what: 'Enter / extend / early exit (until 09:50)', rule: 'Enter when flat in the delivery month and |μ|·P(win) ≥ 190. Holding: strong same side → hold to the next close; strong opposite → exit now; otherwise exit at today\'s close.' },
+        { t: '15:30', who: 'DAM15', what: 'Yesterday\'s lot: extend or exit (until 15:45)', rule: 'Extend if today\'s DAM15 signal is the same side and expiry is not near; else exit.' },
+        { t: '16:00', who: 'DAM15', what: 'Enter if flat (IEX fetched every minute from 15:55)', rule: '|DAM(t+1) − DAM(t)| ≥ ₹500, side = sign. No trade if tomorrow\'s DAM is not out by 16:00. Exit next trading day 15:30.' },
+        { t: '23:00', who: 'MorningPulse', what: 'Scheduled exit at the close (until 23:17)', rule: 'Waits up to 23:10 for OvernightJump: same side and contract → hand over, no orders; else exit.' },
+        { t: '23:05', who: 'OvernightJump', what: 'Signal', rule: 'Monthly 5-seed XGB on tomorrow\'s DAM vs the price, weather; blocks on a missing input.' },
+        { t: '23:20', who: 'OvernightJump', what: 'Enter if flat (23:15–23:27)', rule: '|forecast| ≥ ₹15, side = sign. Exit next trading day 09:30.' },
+      ],
     };
   },
   computed: {
@@ -641,6 +670,14 @@ createApp({
     ojShapData() {
       const s = this.ojSig?.status === 'OK' ? this.ojSig.shap : null;
       return s ? this.buildShap({ ...s, base_p_up: 0, p_up: 0 }) : null;
+    },
+    nextDecision() {
+      const m = (this.state.server_time || '').match(/(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})/);
+      if (!m) return null;
+      const wd = new Date(m[1] + 'T12:00:00').getDay();
+      if (wd === 0 || wd === 6) return null;
+      const now = +m[2] * 60 + +m[3];
+      return this.schedule.find(r => { const [h, mi] = r.t.split(':'); return +h * 60 + +mi >= now; }) || null;
     },
     sysWarn() {
       const y = this.state.system || {};
