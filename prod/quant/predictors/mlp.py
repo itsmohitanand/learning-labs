@@ -88,6 +88,7 @@ def _make_fns(wd: float, x_noise: float):
     return step_fn, val_fn
 
 
+_STEP_CACHE: dict[tuple[float, float], tuple] = {}  # refit_full=True path
 _FIT_CACHE: dict[tuple, object] = {}
 
 
