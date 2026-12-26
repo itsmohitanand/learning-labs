@@ -148,24 +148,43 @@ class StateProvider:
         ddr = float((dec["mcp_rs_mwh"] * dec["mcv_mwh"]).sum() / mcv_sum) if mcv_sum > 0 else 0.0
         today_row = dam.filter(pl.col("date") == today)
         next_row = dam.filter(pl.col("date") == today + dt.timedelta(days=1))
-        today_mcp = float(today_row["mcp_rs_mwh"][0]) if not today_row.is_empty() else float(dec["mcp_rs_mwh"][-1])
+        today_mcp = float(today_row["mcp_rs_mwh"][0]) if not today_row.is_empty() else None
         next_mcp = float(next_row["mcp_rs_mwh"][0]) if not next_row.is_empty() else None
-        if next_mcp is None:  # the IEX files refresh at 15:10 and 23:45; the DAM15 job fetches it at 15:55-16:00 and 18:00
+        next_src = "iex_files" if next_mcp is not None else None
+        if next_mcp is None:  # the IEX files refresh at 07:50, 14:05, 15:10, 15:55 and 23:45; the DAM15 job fetches it on trading days
             d15 = self._strategies_state().get("dam15") or {}
             if d15.get("dam_tomorrow") and (d15.get("ts") or "")[:10] == today.isoformat():
-                next_mcp = float(d15["dam_tomorrow"])
-        actual_ddam = round(next_mcp - today_mcp, 2) if next_mcp is not None else None
+                next_mcp, next_src = float(d15["dam_tomorrow"]), "dam15_job"
+        if today_mcp is None or (next_mcp is None and dt.datetime.now().hour >= 12):  # gaps, weekends, holidays: ask IEX (cached)
+            d0, d1 = self._iex_dams(today)
+            today_mcp = today_mcp if today_mcp is not None else d0
+            if next_mcp is None and d1 is not None:
+                next_mcp, next_src = d1, "iex_live"
+        # never stand yesterday's DAM in for today's: without today's, no ΔDAM
+        actual_ddam = round(next_mcp - today_mcp, 2) if next_mcp is not None and today_mcp is not None else None
         return {
             "days_locked": dec.height,
-            "latest_dam_date": dec["date"][-1].isoformat(),
-            "latest_dam_mcp": round(today_mcp, 2),
+            "latest_dam_date": today.isoformat() if today_mcp is not None else dec["date"][-1].isoformat(),
+            "latest_dam_mcp": round(today_mcp, 2) if today_mcp is not None else None,
+            "today_dam_mcp": round(today_mcp, 2) if today_mcp is not None else None,
             "mtd_ddr": round(ddr, 2),
             "mcv_sum": mcv_sum,
             "avg_mcv": round(float(dec["mcv_mwh"].mean()), 1),
             "next_dam_date": (today + dt.timedelta(days=1)).isoformat(),
             "next_dam_mcp": round(next_mcp, 2) if next_mcp is not None else None,
             "actual_delta_dam": actual_ddam,
+            "next_dam_source": next_src,
         }
+
+    def _iex_dams(self, today: dt.date) -> tuple[float | None, float | None]:
+        """Today's and tomorrow's DAM MCP straight from IEX: both found -> kept for the day; else asked again after 5 min."""
+        cache = getattr(self, "_dam_cache", None)
+        if cache and cache[0] == today and (cache[2] is not None or time.monotonic() - cache[3] < 300):
+            return cache[1], cache[2]
+        from prod.tech.autotrade.daily import fetch_dam
+        d0, d1 = fetch_dam(today)
+        self._dam_cache = (today, d0, d1, time.monotonic())
+        return d0, d1
 
     def _feed_points_today(self) -> list[dict]:
         """Front-contract L1 points from today's raw feed, parsed incrementally (only bytes appended since last call).
@@ -574,7 +593,7 @@ class StateProvider:
         day_lbl = "Today" if nxt_dt.date() == now.date() else "Tomorrow"
         return {
             "next_data_refresh": f"{day_lbl} {nxt_dt.strftime('%H:%M')} IST (in {h_rem}h {m_rem}m) — {nxt_desc}",
-            "schedule_ist": "07:50, 14:05, 15:10, 23:45 IST (02:20, 08:35, 09:40, 18:15 UTC)",
+            "schedule_ist": "07:50, 14:05, 15:10, 15:55, 23:45 IST (02:20, 08:35, 09:40, 10:25, 18:15 UTC)",
             "mcx_feed_sync": "Every 5 min → gs://learning-labs-mcx-feed/mcx/live_feed/",
             "orders_bucket": "gs://learning-labs-mcx-feed/orders/",
         }

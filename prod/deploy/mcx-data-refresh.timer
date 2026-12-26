@@ -1,10 +1,11 @@
 [Unit]
-Description=MCX Data Refresh Schedule (07:50, 14:05, 15:10, 23:45 IST -> 02:20, 08:35, 09:40, 18:15 UTC)
+Description=MCX Data Refresh Schedule (07:50, 14:05, 15:10, 15:55, 23:45 IST -> 02:20, 08:35, 09:40, 10:25, 18:15 UTC)
 
 [Timer]
 OnCalendar=*-*-* 02:20:00
 OnCalendar=*-*-* 08:35:00
 OnCalendar=*-*-* 09:40:00
+OnCalendar=*-*-* 10:25:00
 OnCalendar=*-*-* 18:15:00
 Persistent=true
 

@@ -6,7 +6,7 @@ After=network-online.target
 Type=oneshot
 WorkingDirectory=/opt/mcx-trader
 Environment=TZ=Asia/Kolkata
-# Fresh IEX first: the model uses RTM cleared up to 22:45, and the last refresh before this is 15:10.
+# Fresh IEX first: the model uses RTM cleared up to 22:45, and the last refresh before this is 15:55.
 ExecStartPre=-/opt/mcx-trader/.venv/bin/python -c "from prod.tech.data_refresh import refresh_iex; print(refresh_iex())"
 ExecStart=/opt/mcx-trader/.venv/bin/python -m prod.jobs.local.job_oj_signal
 TimeoutStartSec=15min

@@ -20,7 +20,7 @@ prod/
 ├── datasets/                  # Dataset construction, validation & atomic parquet caching
 │   └── builder.py             # build_and_save_training_dataset, build_live_feature_row, build_and_save_mcx_panel
 ├── deploy/                    # Hetzner systemd units, Caddyfile & setup_hetzner.sh
-│   ├── mcx-data-refresh.timer # 07:50, 14:05, 15:10, 23:45 IST (02:20, 08:35, 09:40, 18:15 UTC)
+│   ├── mcx-data-refresh.timer # 07:50, 14:05, 15:10, 15:55, 23:45 IST (02:20, 08:35, 09:40, 10:25, 18:15 UTC)
 │   ├── mcx-morning-signal.timer # Mon-Fri 09:10 IST signal_<date>.json (+09:20/09:30/09:40 retries)
 │   ├── mcx-autotrade-*.timer  # Mon-Fri 09:28 (MorningPulse), 15:25 (DAM15), 23:00 IST (exit, then OJ) — LIVE orders
 │   ├── push_model.sh          # Copy gitignored prod_models/latest.pkl to Hetzner (run after each retrain)
@@ -70,7 +70,7 @@ bash prod/deploy/push_model.sh
 ```
 
 ### 2. Daily on Hetzner (systemd timers, Mon–Fri IST — all automatic)
-- 07:50 / 14:05 / 15:10 / 23:45 — data refresh (IEX DAM/RTM/GDAM + Open-Meteo).
+- 07:50 / 14:05 / 15:10 / 15:55 / 23:45 — data refresh (IEX DAM/RTM/GDAM + Open-Meteo).
 - 09:10 (+retries to 09:40) — MorningPulse signal, `data/prod_runs/signal_<date>.json`.
 - 23:05 — OvernightJump signal, `data/prod_runs/oj_signal_<date>.json`. Fail-closed: refreshes IEX until 23:12, then
   BLOCKED/ERROR (with reason, alert, dashboard) unless DAM today + tomorrow, 92 RTM blocks, a real 09:00-09:30 price
@@ -106,6 +106,28 @@ bash prod/deploy/push_model.sh
   Commit + push the refreshed JSON so Hetzner picks it up.
 - **New days:** the dashboard appends each `data/prod_runs/signal_<date>.json` once the next day's DAM is published.
   On Hetzner these come from `mcx-morning-signal.timer` (the signal only), which needs `prod/deploy/push_model.sh` run once per retrain.
+
+### 3. Daily on the Mac: fundamentals data store (research inputs, not used by live trading yet)
+Several sources keep only a short history or post files that later disappear, so they are downloaded every day and
+kept as raw files under `data/fundamentals/` (gitignored), with parquet tables rebuilt from the raw files.
+- **Job:** `prod/jobs/local/fetch_fundamentals_daily.sh`, scheduled at 09:15 and 19:30 IST by launchd
+  (`prod/deploy/local/com.learninglabs.fundamentals.plist`; a missed run happens once when the Mac wakes).
+  Log: `data/logs/fundamentals_<YYYYMMDD>.log`. Every step skips what is already complete, so gaps fill on the next run.
+- **Install / check / remove:**
+  `cp prod/deploy/local/com.learninglabs.fundamentals.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.learninglabs.fundamentals.plist`;
+  `launchctl print gui/$(id -u)/com.learninglabs.fundamentals`; run now: `launchctl kickstart gui/$(id -u)/com.learninglabs.fundamentals`;
+  remove: `launchctl bootout gui/$(id -u)/com.learninglabs.fundamentals`.
+
+| Source | Script | Stored | History | When it is out |
+|---|---|---|---|---|
+| NPP generation mix (thermal/gas/hydro/nuclear/solar/wind MW) + demand met, ~3-min | `prod.tech.scrapers.fetch_power_fundamentals` | `npp_genmix/raw/<date>.json`, `npp_genmix.parquet`, `npp_daily.parquet` | from 2025-10-01 | live; a day is complete after midnight (partial days are re-fetched) |
+| Grid-India week-ahead all-India demand forecast (15-min, read from the PDF's vector chart) | same | `grid_india_dfc/raw/*.pdf`, `demand_forecast.parquet`, `catalog.parquet` | files from ~2025 (older ones 404) | Thu/Fri afternoon for next Mon–Sun |
+| Grid-India daily PSP report (energy met, solar/wind/hydro MU, peak, shortage by region and state) | same + `prod.tech.scrapers.parse_grid_india_psp` | `grid_india_psp/<YYYY_MM>/*.xls`, `psp_regional_daily.parquet`, `psp_state_daily.parquet` | 2022 (pdf), xls from 2023 | next morning |
+| CEA daily outage report (coal/lignite/nuclear units out, forced/planned MW) | `prod.tech.outages` | `cea_outage/raw/`, `outage_units.parquet`, `outage_daily.parquet` | from 2022-04 | D+1, ~16:00–18:00 IST |
+| IEX DAM aggregate demand/supply curves (10 price bands, per 15-min block) | `prod.tech.scrapers.fetch_iex_curves --days 3` | `data/iex/dam_curves.parquet` | from 2022-04 (backfilled 2025-12 on, 11 blocks/day) | with the DAM result, ~13:00–15:00 IST for tomorrow |
+
+- Backfill everything (one-off): `uv run python -m prod.tech.scrapers.fetch_power_fundamentals --npp-start 2025-10-01 --fy 2026-27 2025-26 2024-25 2023-24 2022-23`.
+- `parse_grid_india_psp` does **not** rewrite `grid_india_psp/psp_empirical_weights.json`: production weather features weight the hubs with it.
 
 ## Reusing Individual Predictors in Another Strategy
 ```python
