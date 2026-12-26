@@ -133,6 +133,9 @@ Full reports: [walkforward_3m_results.md](reports/walkforward_3m_results.md), [s
 5. **Killed / Demoted Ideas (24 Dec additions):** tick 100-trade-second shock (follow −₹1.3L; fade +₹25k n.s.), tick XGB and JAX SSM (linear-scan, 10–360 min horizons, all lose; 11.5 min to train), slower intraday momentum / breakouts / OI-confirmed trends (all lose both halves), 11:40→11:50 move followed from 12:00 (−₹76k), DAM surprise vs MP μ (loses), OJ CFM stack / quantile models / predicted gap DAM (no gain over point XGB). Earlier: Standalone L1 (`OFI/OBI/micro/STF`, `−₹5 to −₹7/MWh` taker), S4 MeanRev (`−₹130k, 0/6 Q, t=−2.91`), S4b Mom (`76%` from single `2026-Q4` quarter!), naive `1/rem_days` S2 sizing, DoW/overnight/expiry-week rules, CFSv2 binary `D5` gate.
 
 ## Next Build Steps
+0. **Update the MCX holiday calendar** (`prod/tech/mcx_calendar.py`) from MCX's 2027 circular before 1 Jan 2027: closed,
+   evening-only (from 17:00) and special sessions. The generic `INDIA_HOLIDAYS` list in `prod/quant/features.py` is wrong for MCX
+   (marks 7 days that traded). The dashboard pill "Holidays next 7 days" warns once the calendar runs out.
 1. Watch the live 1-lot trader for a month; at 2–3 weeks compare live fills vs mid (`autotrade_log.jsonl`), then decide on
    overlapping books (start: DAM15 at 2 lots on |ΔDAM|≥750).
 2. Move DAM15 entry earlier (towards when IEX publishes) using the logged `first_seen` times; needs a polling design.
