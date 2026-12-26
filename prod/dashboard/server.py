@@ -32,6 +32,7 @@ from prod.tech.costs import CONTRACT, exact_leg_fees_rs
 from prod.tech.excom import KILL_SWITCH_PATH, DhanExCom, ExComError, _load_dotenv
 from prod.tech.autotrade.state import load_position
 from prod.tech.pnl_log import TRADES_PATH, candle_closes, feed_mids, fill_mark_gaps, month_pnl_curve, refresh_trade_log
+from prod.tech.mcx_calendar import holidays_ahead
 from prod.tech.gcs_sync import INPUT_FILES, SYNC_STATUS_PATH, inspect_input_file, sync_all_inputs
 
 DASHBOARD_DIR = Path(__file__).resolve().parent
@@ -341,6 +342,7 @@ class StateProvider:
             },
             "orders": orders,
             "ddr": {**ddr, "implied_rem_dam": implied_rem},
+            "holidays_7d": holidays_ahead(dt.date.today()),
             "signal": sig,
             "shap": self._shap_info(),
             "overnight_jump": self._overnight_jump_state(q),

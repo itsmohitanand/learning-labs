@@ -52,6 +52,13 @@
             :class="state.dhan_token.hours_left == null || state.dhan_token.hours_left <= 0 ? 'neg' : (state.dhan_token.hours_left < 6 ? 'warn' : 'muted')">
         Token {{ state.dhan_token.hours_left == null ? '?' : (state.dhan_token.hours_left <= 0 ? 'EXPIRED' : state.dhan_token.hours_left + 'h') }}
       </span>
+      <span v-if="state.holidays_7d" class="pill" :class="(state.holidays_7d.holidays.length || !state.holidays_7d.covered) ? 'warn' : 'muted'"
+            :title="'MCX calendar known until ' + state.holidays_7d.covered_until + ' (prod/tech/mcx_calendar.py)'">
+        Holidays next 7 days:
+        <template v-if="state.holidays_7d.holidays.length">{{ state.holidays_7d.holidays.map(h => h.weekday + ' ' + h.date.slice(5) + ' ' + h.kind + ' (' + h.name + ')').join(' · ') }}</template>
+        <template v-else-if="state.holidays_7d.covered">none</template>
+        <template v-else>none known; MCX calendar not loaded after {{ state.holidays_7d.covered_until }}, update it</template>
+      </span>
       <span v-if="state.system" class="pill" :class="sysWarn ? 'warn' : 'muted'"
             :title="'free disk ' + state.system.disk_free_gb + ' GB · ' + state.system.cpus + ' CPUs'">
         <template v-if="state.system.ram_total_gb">RAM {{ state.system.ram_used_gb }}/{{ state.system.ram_total_gb }}G · </template>Disk {{ state.system.disk_pct }}% · Load {{ state.system.load }}
